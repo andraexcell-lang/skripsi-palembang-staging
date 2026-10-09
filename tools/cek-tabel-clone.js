@@ -36,6 +36,10 @@ const prodKey = prodEnv.SUPABASE_SERVICE_ROLE_KEY || '';
 const stgUrl = stagingEnv.STAGING_SUPABASE_URL || '';
 const stgKey = stagingEnv.STAGING_SERVICE_ROLE_KEY || '';
 
+// Keluar dengan jeda kecil: process.exit langsung setelah fetch di Windows bisa
+// memicu assertion libuv (socket keep-alive masih menutup) → exit code -1073740791.
+const tutup = (kode) => setTimeout(() => process.exit(kode), 150);
+
 async function daftarSkema(url, key) {
   const r = await fetch(`${url.replace(/\/$/, '')}/rest/v1/`, {
     headers: { apikey: key, Authorization: `Bearer ${key}`, Accept: 'application/openapi+json' },
@@ -53,14 +57,14 @@ async function daftarSkema(url, key) {
   if (!stgUrl || !stgKey) {
     console.log(`PRODUKSI: ${prod.length} skema (staging belum diisi — isi backend/.env.staging dulu):`);
     console.log('  ' + prod.join(', '));
-    process.exit(0);
+    return tutup(0);
   }
   const stg = await daftarSkema(stgUrl, stgKey);
   const hilang = prod.filter((x) => !stg.includes(x));
   const lebih = stg.filter((x) => !prod.includes(x));
   console.log(`produksi: ${prod.length} skema · staging: ${stg.length} skema`);
-  if (!hilang.length && !lebih.length) { console.log('SAMA PERSIS ✓'); process.exit(0); }
+  if (!hilang.length && !lebih.length) { console.log('SAMA PERSIS ✓'); return tutup(0); }
   if (hilang.length) console.log(`HILANG di staging (${hilang.length}): ${hilang.join(', ')}`);
   if (lebih.length) console.log(`LEBIH di staging (${lebih.length}): ${lebih.join(', ')}`);
-  process.exit(1);
-})().catch((e) => { console.error('ERR', e.message); process.exit(2); });
+  return tutup(1);
+})().catch((e) => { console.error('ERR', e.message); tutup(2); });
