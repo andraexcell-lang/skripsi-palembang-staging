@@ -1290,7 +1290,8 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
       transformation: { width: Math.max(24, Math.round(ukLogo.w * skalaLogo)), height: Math.max(24, Math.round(ukLogo.h * skalaLogo)) },
     });
     const DISCLAIMER = 'Draft dihasilkan dengan bantuan AI — wajib diverifikasi, dikritisi, dan direvisi oleh penulis. Tanggung jawab akademik & orisinalitas ada pada penulis (Permendiknas No. 17/2010).';
-    const CATATAN_FIELD = 'Daftar ini belum dimutakhirkan Word. Klik kanan di baris ini → Update Field → Update entire table. (Word lama: klik daftar ini lalu tekan F9.)';
+    // Catatan "Daftar ini belum dimutakhirkan Word…" dihapus — tak ada di template dan
+    // tak perlu: features.updateFields membuat Word memperbarui semua field saat dibuka.
 
     const C: any[] = []; // penampung sementara per bagian
     const TNR = 'Times New Roman';
@@ -1425,7 +1426,13 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
       const ta = badan.match(/\b(19|20)\d{2}\b/);
       const th = ta ? ta[0] : String(tahun);
       const nm = nama.replace(/\s+/g, ' ').trim();
-      if (nm.length > 3 && badan.toLowerCase().includes(nm.toLowerCase())) return `Sumber : Diolah Penulis, (${th})`;
+      // Pembanding nama penulis: bandingkan per-KATA tanpa urutan & tanpa huruf besar/kecil
+      // — identitas owner sering tersimpan KAPITAL ("ANDRE JULIANSYA") sedangkan konten AI
+      // menulis "Andre Juliansya" (owner poin 2: penulis sendiri tak boleh jadi sumber).
+      const kataPenulis = nm.split(/\s+/).filter((w) => w.length >= 3);
+      const badanLow = badan.toLowerCase();
+      const menyebutPenulis = kataPenulis.length >= 2 && kataPenulis.every((w) => badanLow.includes(w.toLowerCase()));
+      if (menyebutPenulis) return `Sumber : Diolah Penulis, (${th})`;
       if (/^kuesioner penelitian ini/i.test(badan)) return ''; // template: baris ini tidak ada
       if (/^(data\s+)?diolah\s+(peneliti|penulis)/i.test(badan)) return `Sumber : Diolah Penulis, (${th})`;
       if (/smartpls/i.test(badan)) return `Sumber : Data olahan SmartPLS, (${th})`;
@@ -2223,7 +2230,10 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
     C.push(tPar('• SD: .....................................................................................  '));
     pushFront();
 
-    const tocHint = () => C.push(new Paragraph({ children: [new TextRun({ text: CATATAN_FIELD, font: TNR, italics: true, color: '808080', size: 24 })] }));
+    // CATATAN_FIELD lama ("Daftar ini belum dimutakhirkan Word…") DIHAPUS: tak ada di
+    // template, dan tak lagi perlu — Document memakai features.updateFields sehingga
+    // Word menghitung ulang seluruh daftar begitu dokumen dibuka (sudah diverifikasi).
+    const tocHint = () => {};
 
     /* ---------------- x. DAFTAR ISI ---------------- */
     H(1, 'DAFTAR ISI');
@@ -2244,6 +2254,10 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
     pushFront();
 
     /* ---------------- xiii. DAFTAR LAMPIRAN (entri + PAGEREF bookmark lampiran) ----- */
+    // Gaya persis template: "Lampiran n <judul>" + dot leader + nomor halaman.
+    // Nomor diisi field PAGEREF ke bookmark lamp-<n>-<m> pada judul lampiran di badan;
+    // Document memakai features.updateFields sehingga Word menghitung ulang seluruh
+    // field (TOC maupun PAGEREF) begitu dokumen dibuka — tak ada lagi "?" yang tertinggal.
     H(1, 'DAFTAR LAMPIRAN');
     // Hanya judul sub-lampiran (mis. "6.1 Kuesioner") pada bab lampiran yang sama;
     // id bookmark dideduplikasi supaya entri ganda (konten AI kadang mengulang judul) tak tercetak.
@@ -2263,7 +2277,7 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
         children: [
           new TextRun({ text: `Lampiran ${mL[2]}  ${mL[3]}`, font: TNR, size: 24 }),
           new TextRun({ children: [new Tab()] }),
-          new SimpleField(`PAGEREF ${idL} \\h`, '?'),
+          new SimpleField(`PAGEREF ${idL} \\h`, ''),
         ],
       }));
     }
@@ -2327,6 +2341,10 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
       creator: 'Skripsi Palembang',
       title: judul,
       description: `${jenisSelected} — ${judul}`,
+      // Word menghitung ulang SEMUA field (TOC Daftar Isi/Tabel/Gambar & PAGEREF
+      // Daftar Lampiran) begitu dokumen dibuka — entri dan nomor halaman terisi
+      // sendiri tanpa klik F9 manual.
+      features: { updateFields: true },
       styles: {
         default: {
           document: {
