@@ -27,14 +27,12 @@ const bacaEnv = (p) => {
 
 const prodEnv = { ...bacaEnv(path.join(__dirname, '..', 'backend', '.env')),
   ...bacaEnv(path.join(__dirname, '..', '..', 'Skripsi-Palembang', 'backend', '.env')) };
-const stagingEnv = { ...bacaEnv(path.join(__dirname, '..', 'backend', '.env.staging')),
-  STAGING_SUPABASE_URL: process.env.STAGING_SUPABASE_URL || '',
-  STAGING_SERVICE_ROLE_KEY: process.env.STAGING_SERVICE_ROLE_KEY || '' };
+const stagingEnv = { ...bacaEnv(path.join(__dirname, '..', 'backend', '.env.staging')) };
 
 const prodUrl = prodEnv.SUPABASE_URL || '';
 const prodKey = prodEnv.SUPABASE_SERVICE_ROLE_KEY || '';
-const stgUrl = stagingEnv.STAGING_SUPABASE_URL || '';
-const stgKey = stagingEnv.STAGING_SERVICE_ROLE_KEY || '';
+const stgUrl = process.env.STAGING_SUPABASE_URL || stagingEnv.SUPABASE_URL || '';
+const stgKey = process.env.STAGING_SERVICE_ROLE_KEY || stagingEnv.SUPABASE_SERVICE_ROLE_KEY || '';
 
 // Keluar dengan jeda kecil: process.exit langsung setelah fetch di Windows bisa
 // memicu assertion libuv (socket keep-alive masih menutup) → exit code -1073740791.
