@@ -38,14 +38,16 @@ const V_KUANTITATIF: Varian = {
   lampiran: { judul: 'Lampiran', subs: [S('kisi_kisi', 'Kisi-Kisi Penelitian'), S('kuisioner', 'Pernyataan Kuisioner')] },
 };
 
-/* Struktur baku baru KHUSUS tesis kuantitatif — diekstrak dari TEMPLATE TESIS.docx
-   (Daftar Isi Universitas Tridinanti, Magister Manajemen). Berlaku menggantikan
-   base+overlay tesis HANYA untuk kombinasi jenis=tesis & metode kuantitatif;
-   jenis/metode lain tidak tersentuh. */
+/* Struktur baku baru KHUSUS tesis kuantitatif — mengikuti TEMPLATE KHUSUS
+   TRIDINANTI.docx (Daftar Isi Universitas Tridinanti, Magister Manajemen).
+   Diperbarui 9 Okt 2026 mengikuti template terbaru owner: 1.1 "Latar Belakang
+   Masalah", bab II "Kajian Teoritis", dan 3.6 "Pengujian Hipotesis". Berlaku
+   menggantikan base+overlay tesis HANYA untuk kombinasi jenis=tesis & metode
+   kuantitatif; jenis/metode lain tidak tersentuh. */
 const V_TESIS_KUANTITATIF: Varian = {
-  bab1: { judul: 'Bab I Pendahuluan', subs: [S('latar_belakang', 'Latar Belakang'), S('identifikasi_masalah', 'Identifikasi Masalah'), S('pembatasan_masalah', 'Pembatasan Masalah'), S('perumusan_masalah', 'Perumusan Masalah'), S('tujuan_penelitian', 'Tujuan Penelitian'), S('kegunaan_penelitian', 'Kegunaan Penelitian')] },
-  bab2: { judul: 'Bab II Kajian Pustaka dan Hipotesis Penelitian', subs: [S('kajian_pustaka', 'Kajian Pustaka'), S('hasil_penelitian_relevan', 'Hasil Penelitian Yang Relevan'), S('kerangka_berpikir', 'Kerangka Berpikir'), S('hipotesis_penelitian', 'Hipotesis Penelitian')] },
-  bab3: { judul: 'Bab III Metode Penelitian', subs: [S('tempat_waktu', 'Tempat dan Waktu Penelitian'), S('populasi_sampel', 'Populasi dan Sampel'), S('variabel_definisi', 'Variabel dan Definisi Operasional'), S('instrumen_penelitian', 'Instrumen Penelitian'), S('teknik_analisis', 'Teknik Analisis Data')] },
+  bab1: { judul: 'Bab I Pendahuluan', subs: [S('latar_belakang', 'Latar Belakang Masalah'), S('identifikasi_masalah', 'Identifikasi Masalah'), S('pembatasan_masalah', 'Pembatasan Masalah'), S('perumusan_masalah', 'Perumusan Masalah'), S('tujuan_penelitian', 'Tujuan Penelitian'), S('kegunaan_penelitian', 'Kegunaan Penelitian')] },
+  bab2: { judul: 'Bab II Kajian Teoritis dan Hipotesis Penelitian', subs: [S('kajian_teoritis', 'Kajian Teoritis'), S('hasil_penelitian_relevan', 'Hasil Penelitian Yang Relevan'), S('kerangka_berpikir', 'Kerangka Berpikir'), S('hipotesis_penelitian', 'Hipotesis Penelitian')] },
+  bab3: { judul: 'Bab III Metode Penelitian', subs: [S('tempat_waktu', 'Tempat dan Waktu Penelitian'), S('populasi_sampel', 'Populasi dan Sampel'), S('variabel_definisi', 'Variabel dan Definisi Operasional'), S('instrumen_penelitian', 'Instrumen Penelitian'), S('teknik_analisis', 'Teknik Analisis Data'), S('pengujian_hipotesis', 'Pengujian Hipotesis')] },
   bab4: { judul: 'Bab IV Hasil Analisis dan Pembahasan', subs: [S('hasil_analisis', 'Hasil Analisis'), S('pembahasan_hasil', 'Pembahasan Hasil')] },
   bab5: { judul: 'Bab V Kesimpulan, Implikasi dan Saran', subs: [S('kesimpulan', 'Kesimpulan'), S('implikasi_kebijakan', 'Implikasi Kebijakan'), S('saran', 'Saran')] },
   lampiran: { judul: 'Lampiran', subs: [S('kuesioner', 'Kuesioner'), S('tabulasi_data', 'Hasil Tabulasi Data Responden'), S('data_deskriptif', 'Hasil Deskriptif Jawaban Responden'), S('olah_data', 'Hasil Olah Data'), S('similarity_turnitin', 'Hasil Similarity Turnitin'), S('artikel_ilmiah', 'Pengajuan Artikel Ilmiah')] },
@@ -198,7 +200,7 @@ function terapkanOverlay(v: Varian, overlays: OverlayDef[]): Varian {
 export function varianFor(p?: { metode?: string; jenis?: string } | null): Varian {
   const key = varianMetode(p?.metode);
   const jenis = p?.jenis;
-  // Tesis kuantitatif memakai struktur baku baru (TEMPLATE TESIS.docx) — TANPA overlay lama
+  // Tesis kuantitatif memakai struktur baku baru (TEMPLATE KHUSUS TRIDINANTI.docx) — TANPA overlay lama
   if (jenis === 'tesis' && key === 'kuantitatif') return V_TESIS_KUANTITATIF;
   const base = VARIAN[key] || V_KUANTITATIF;
   if ((jenis === 'tesis' || jenis === 'disertasi') && METODE_OVERLAY.has(key)) {
@@ -334,11 +336,12 @@ type Ekstra = { bagan?: 'kirim' | 'ai'; baganTeks?: string; populasi?: string; t
 
 /* ===== PROMPT STRUKTUR BAKU BARU KHUSUS TESIS KUANTITATIF =====
    Diterjemahkan dari instruksi "INSTRUKSI UNTUK PROMPT" + contoh isi pada
-   TEMPLATE TESIS.docx (pemilik template = format baku yang diminta owner). */
+   TEMPLATE KHUSUS TRIDINANTI.docx (pemilik template = format baku yang diminta
+   owner; penyelarasan label 9 Okt 2026). */
 const TESIS_BAB2 = `Sumber & keabsahan rujukan (wajib untuk seluruh BAB II): artikel yang disitasi harus NYATA — terbit di jurnal terindeks SINTA (S1–S4), Scopus, atau Web of Science, ATAU jurnal internasional bereputasi. Status indeks tidak bisa diverifikasi otomatis: bila kamu RAGU sebuah jurnal terindeks SINTA/Scopus/WoS, JANGAN sitas — pilih rujukan lain yang lebih pasti; dilarang mengklaim atau mengarang status terindeks. Buku rujukan wajib penerbit terakreditasi/terindeks DAN tahun ≥ 2023. Rujukan tahun < 2023 JANGAN dipakai untuk Bab II — KECUALI teori klasik/seminal yang sudah umum & universal (mis. Maslow 1943, Herzberg 1959, Taylor, Likert, Vroom 1964, Kahn 1990, Schaufeli & Bakker 2004 — tahun terbit teori klasik bebas). DILARANG mengarang nama jurnal, tahun, DOI, atau tautan apa pun. Untuk teori klasik cukup sebutkan nama ahli & tahunnya di teks (bila perlu dengan penerbit bukunya) tanpa menempelkannya ke jurnal modern mana pun.
-Struktur wajib BAB II (TEPAT 4 sub-bagian): 2.1 Kajian Pustaka, 2.2 Hasil Penelitian Yang Relevan, 2.3 Kerangka Berpikir, 2.4 Hipotesis Penelitian.
+Struktur wajib BAB II (TEPAT 4 sub-bagian): 2.1 Kajian Teoritis, 2.2 Hasil Penelitian Yang Relevan, 2.3 Kerangka Berpikir, 2.4 Hipotesis Penelitian.
 PANDUAN ISI per sub (urutan wajib diikuti):
-- 2.1 Kajian Pustaka — untuk SETIAP variabel dalam judul dengan urutan: variabel dependen (Y) dulu, lalu variabel mediasi/moderasi (bila ada), lalu X1, X2. Tiap variabel menjadi sub-bab "2.1.x <Nama Variabel>" yang berisi sub-sub BERTINGKAT bernomor:
+- 2.1 Kajian Teoritis — untuk SETIAP variabel dalam judul dengan urutan: variabel dependen (Y) dulu, lalu variabel mediasi/moderasi (bila ada), lalu X1, X2. Tiap variabel menjadi sub-bab "2.1.x <Nama Variabel>" yang berisi sub-sub BERTINGKAT bernomor:
   • "2.1.x.1 Pengertian <variabel>" = 10 definisi dari literatur yang BERBEDA-beda (sitasi lengkap tiap definisi), ditutup 1 paragraf sintesis berpola "Berdasarkan uraian beberapa definisi di atas, maka dapat disimpulkan bahwa ...".
   • Variabel dependen diberi sub tambahan "2.1.x.2 Faktor-Faktor yang Memengaruhi <variabel>" (4–6 faktor, uraian + sitasi).
   • "2.1.x.n Dimensi dan Indikator <variabel>" = jabarkan 2–4 dimensi (jumlahnya BERVARIASI antar variabel — jangan selalu 3 dimensi); tiap dimensi diberi uraian lalu 2–4 indikatornya sebagai daftar bernomor tingkat-2 pola "a." "b." "c."; ditutup 1 paragraf sintesis operasional berpola "Secara operasional <nama ahli> (<tahun>) menyebutkan bahwa <variabel> dapat diukur melalui dimensi ...".
@@ -362,7 +365,7 @@ PANDUAN ISI:
 - 5.3 Saran — 1 paragraf pembuka lalu klasifikasi: "Saran bagi <objek penelitian> (Saran Praktis)" berisi 3 butir ber-frasa-kunci + uraian; "Saran bagi <pihak terkait/responden>" 1–2 butir; "Saran bagi Peneliti Selanjutnya (Saran Akademis)" 3 butir (memperluas variabel, memperluas ruang lingkup/objek penelitian, mengembangkan pendekatan metodologi).
 `;
 const TESIS_TARGET2 = `TARGET KEDALAMAN (wajib): total BAB II minimal 40.000 karakter; tiap variabel dibuka menjadi sub-sub Pengertian (10 definisi + sintesis) dan Dimensi dan Indikator (2–4 dimensi berindikator, jumlahnya bervariasi antar variabel + sintesis) — penjelasan tiap sub-sub BERBEDA, dilarang mengulang kalimat; tabel Hasil Penelitian Yang Relevan minimal 10 studi; tiap jalur pada Kerangka Berpikir diuraikan narasi mendalam dengan nomor "1.", "2.", …; tiap hipotesis dibuka penanda "H1", "H2", … pada butir daftar bernomor.\n`;
-const TESIS_TARGET3 = `TARGET KEDALAMAN (wajib): total BAB III minimal 25.000 karakter (setara template rujukan) — JANGAN berhenti lebih dini; bila semua sub sudah selesai tetapi total belum tercapai, perdalam tiap sub. Minimal per sub: 3.1 ≥1.200, 3.2 ≥4.500 (kriteria inklusi terurai butir per butir + mekanisme screening), 3.3 ≥8.000 (definisi konseptual & operasional tiap variabel lebih luas + kisi-kisi), 3.4 ≥1.000, 3.5 ≥10.000 (definisi tiap tahap, kriteria/ketentuan angka, rumus, tabel keputusan lengkap per jalur). Tiap kisi-kisi instrumen variabel minimal 12 butir nyata dengan kode item unik; perhitungan Slovin lengkap dengan keterangan simbol sampai jumlah sampel akhir.\n`;
+const TESIS_TARGET3 = `TARGET KEDALAMAN (wajib): total BAB III minimal 25.000 karakter (setara template rujukan) — JANGAN berhenti lebih dini; bila semua sub sudah selesai tetapi total belum tercapai, perdalam tiap sub. Minimal per sub: 3.1 ≥1.200, 3.2 ≥4.500 (kriteria inklusi terurai butir per butir + mekanisme screening), 3.3 ≥8.000 (definisi konseptual & operasional tiap variabel lebih luas + kisi-kisi), 3.4 ≥1.000, 3.5 ≥9.000 (definisi tiap tahap, kriteria/ketentuan angka, rumus), 3.6 ≥2.000 (aturan keputusan bootstrapping + tabel kriteria keputusan lengkap per jalur). Tiap kisi-kisi instrumen variabel minimal 12 butir nyata dengan kode item unik; perhitungan Slovin lengkap dengan keterangan simbol sampai jumlah sampel akhir.\n`;
 const TESIS_TARGET4 = `TARGET KEDALAMAN: 25.000–50.000 karakter — 4.1 memuat seluruh rangkaian tabel analisis (demografis, deskriptif, pengukuran/outer model, struktural/inner model, uji hipotesis) dan 4.2 membahas tiap hipotesis mendalam 5 paragraf, bukan ringkasan.\n`;
 
 // Buang penanda tebal markdown — SITASI melarang **bold**, tapi model kadang tetap
@@ -446,7 +449,7 @@ export function babPrompt(bab: string, p: any, refs: { doi: string; title: strin
   const v = varianFor(p);
   const vk = varianMetode(p?.metode);
   const kuant = vk === 'kuantitatif' || vk === 'mixed'; // varian bergaya kuantitatif (mixed = kuant + pedoman)
-  const tesisKuant = p?.jenis === 'tesis' && vk === 'kuantitatif'; // struktur baku baru (TEMPLATE TESIS.docx)
+  const tesisKuant = p?.jenis === 'tesis' && vk === 'kuantitatif'; // struktur baku baru (TEMPLATE KHUSUS TRIDINANTI.docx)
   const tahun = new Date().getFullYear();
   const subsNum = (b: string) => (v[b] ? v[b].subs.map((s, i) => `${NOMOR_BAB[b] || 6}.${i + 1} ${s.label}`) : []);
   const nomorSub = (b: string, key: string) => {
@@ -473,7 +476,7 @@ export function babPrompt(bab: string, p: any, refs: { doi: string; title: strin
   }).join(', ')}.\n`;
   const struktur1 = tesisKuant
     ? `Susun BAB I dengan TEPAT ${s1.length} sub-bagian berurutan: ${s1.map((s, i) => `1.${i + 1} ${s.label}`).join(', ')}.\nPANDUAN ISI (urutan langkah tiap sub wajib diikuti):
-1.1 Latar Belakang — alur UMUM → KHUSUS dengan urutan paragraf: (1) fenomena umum/kekinian dengan sitasi; (2) 1 paragraf variabel dependen (Y); (3) 1 paragraf variabel mediasi/moderasi bila ada di judul; (4) 1 paragraf X1; (5) 1 paragraf X2; (6) profil objek penelitian; (7) TABEL FENOMENA (markdown) tentang variabel dependen berisi angka nyata bersumber + 1 paragraf pembahasnya; (8) 2 paragraf fenomena variabel mediasi (bila ada); (9) 2 paragraf fenomena X1; (10) 2 paragraf fenomena X2; (11) urgensi penelitian; (12) research gap — bandingkan temuan penelitian relevan yang berbeda/berlawanan hasilnya; (13) kalimat penutup.
+1.1 Latar Belakang Masalah — alur UMUM → KHUSUS dengan urutan paragraf: (1) fenomena umum/kekinian dengan sitasi; (2) 1 paragraf variabel dependen (Y); (3) 1 paragraf variabel mediasi/moderasi bila ada di judul; (4) 1 paragraf X1; (5) 1 paragraf X2; (6) profil objek penelitian; (7) TABEL FENOMENA (markdown) tentang variabel dependen berisi angka nyata bersumber + 1 paragraf pembahasnya; (8) 2 paragraf fenomena variabel mediasi (bila ada); (9) 2 paragraf fenomena X1; (10) 2 paragraf fenomena X2; (11) urgensi penelitian; (12) research gap — bandingkan temuan penelitian relevan yang berbeda/berlawanan hasilnya; (13) kalimat penutup.
 1.2 Identifikasi Masalah — paragraf pembuka berpola "Sesuai uraian pada latar belakang masalah di atas, dapat diidentifikasi masalah ... antara lain:" lalu daftar bernomor minimal 6 butir; tiap butir fenomena nyata yang terukit dengan angka/tabel dan variabel penelitian.
 1.3 Pembatasan Masalah — 1 paragraf padat yang membatasi fokus pada X1, X2, variabel mediasi (bila ada), Y, objek penelitian, periode data, dan karakteristik responden.
 1.4 Perumusan Masalah — paragraf pembuka "Adapun masalah yang akan diselesaikan dalam penelitian ini adalah sebagai berikut:" lalu pertanyaan bernomor "1.", "2.", ... satu per jalur hipotesis (pengaruh langsung dahulu, lalu mediasi), pola "Apakah terdapat pengaruh <X> terhadap <Z> Pada <objek>?".
@@ -530,13 +533,14 @@ export function babPrompt(bab: string, p: any, refs: { doi: string; title: strin
     ? `sub ${nJad} ${tesisKuant ? 'Tempat dan Waktu Penelitian' : 'Jadwal Penelitian'} berupa TABEL GANTT bulanan — kolom "No | Kegiatan | Januari ${tahun} | Februari ${tahun} | Maret ${tahun} | April ${tahun} | Mei ${tahun} | Juni ${tahun}" dengan tanda X pada bulan berjalan${tesisKuant ? ', baris kegiatan: penyusunan proposal, uji coba instrumen, pengumpulan data penelitian, pengolahan data, analisa data, menulis laporan penelitian, bimbingan tesis, sidang tesis' : ''}.`
     : '';
   const struktur3 = tesisKuant
-    ? `Struktur wajib BAB III (TEPAT 5 sub-bagian): ${subsNum('bab3').join(', ')}.
+    ? `Struktur wajib BAB III (TEPAT 6 sub-bagian): ${subsNum('bab3').join(', ')}.
 PANDUAN ISI per sub:
 - 3.1 Tempat dan Waktu Penelitian — 1 paragraf (objek/lokasi penelitian + periode pelaksanaan) ${ganttKal ? `+ ${ganttKal}` : ''} — akhiri tabel dengan baris "Sumber : Data Diolah Peneliti, (${tahun})".
 - 3.2 Populasi dan Sampel — sub-sub BERTINGKAT: "3.2.1 Populasi" (definisi populasi menurut rujukan metode + populasi spesifik sesuai objek penelitian + jumlah N) dan "3.2.2 Sampel" (definisi sampel; BILA jumlah populasi/sampel yang dimasukkan penulis KURANG DARI 100 → SAMPLING JENUH (sensus): seluruh anggota populasi menjadi sampel dengan alasan populasi kecil, TANPA rumus; BILA 100 atau lebih → rumus Slovin lengkap dengan keterangan simbol, perhitungan, sampai angka akhir dibulatkan ke atas, teknik Non-Probability Sampling dengan pendekatan Purposive Sampling; daftar kriteria inklusi bernomor; mekanisme pengumpulan daring dengan pertanyaan penyaring/screening agar sampel terjamin validnya).
 - 3.3 Variabel dan Definisi Operasional — paragraf pembuka "Uraian masing-masing variabel penelitian ini adalah sebagai berikut:" lalu DAFTAR BERNOMOR tingkat-1 "1.", "2.", "3."… (satu butir per baris, tanpa bullet): tiap butir dibuka baris "Variabel <Nama>" untuk urutan Y, mediasi bila ada, X1, X2, diikuti "Definisi Konseptual" (1 paragraf + sitasi), "Definisi Operasional" (1 paragraf konteks objek penelitian), "Kisi-Kisi Instrumen" berupa TABEL markdown PERSIS 3 kolom "Dimensi | Indikator | No. Item Pernyataan" — kode item unik tiap variabel (mis. KM01…, BT01…, SM01…, LS01…) dan setiap indikator punya butir pernyataan; akhiri tiap tabel dengan baris "Sumber : <sitasi>, (<tahun>)".
 - 3.4 Instrumen Penelitian — 1 paragraf skala Likert 1–5 (definisi + sitasi) lalu daftar 5 kategori jawaban "Sangat Setuju (SS) : Skor 5" sampai "Sangat Tidak Setuju (STS) : Skor 1".
-- 3.5 Teknik Analisis Data — definisi teknik analisis data (sitasi) + software yang dipakai. Tentukan SATU jalur analisis (SEM-PLS/SmartPLS bila judul/software menunjukkan SEM; regresi bila data regresi biasa) dan konsisten sampai Bab IV. Jalur PLS: "Analisa Outer Model" (Convergent Validity loading > 0,70; Discriminant Validity cross loading; AVE ≥ 0,5; Composite Reliability > 0,7 — tiap kriteria disertai definisi + sitasi rujukan), "Analisa Inner Model" (R²: 0,75 baik / 0,50 moderat / 0,25 lemah; F-Square: 0,02 lemah / 0,15 sedang / 0,35 besar; koefisien jalur dengan bootstrapping; persamaan struktural beserta keterangan simbol variabel; pengaruh langsung, tidak langsung, dan total), "Pengujian Hipotesis" (t-hitung > 1,96 dan p-value < 0,05; aturan H0 ditolak/Ha diterima) + TABEL markdown pengambilan keputusan uji t dengan kolom "No | Hipotesis | H0 | H1 | Keputusan" untuk tiap jalur. Jalur regresi: uji validitas butir, uji reliabilitas (α > 0,70), asumsi klasik (normalitas, multikolinearitas, heteroskedastisitas), regresi linear berganda, uji t, uji F, koefisien determinasi R², uji mediasi.\n`
+- 3.5 Teknik Analisis Data — definisi teknik analisis data (sitasi) + software yang dipakai. Tentukan SATU jalur analisis (SEM-PLS/SmartPLS bila judul/software menunjukkan SEM; regresi bila data regresi biasa) dan konsisten sampai Bab IV. Jalur PLS: "Analisa Outer Model" (Convergent Validity loading > 0,70; Discriminant Validity cross loading; AVE ≥ 0,5; Composite Reliability > 0,7 — tiap kriteria disertai definisi + sitasi rujukan), "Analisa Inner Model" (R²: 0,75 baik / 0,50 moderat / 0,25 lemah; F-Square: 0,02 lemah / 0,15 sedang / 0,35 besar; koefisien jalur dengan bootstrapping; persamaan struktural beserta keterangan simbol variabel; pengaruh langsung, tidak langsung, dan total), "Pengujian Hipotesis" (uraikan ringkas tahapannya — aturan keputusan & tabel keputusan uji t diuraikan pada 3.6). Jalur regresi: uji validitas butir, uji reliabilitas (α > 0,70), asumsi klasik (normalitas, multikolinearitas, heteroskedastisitas), regresi linear berganda, uji t, uji F, koefisien determinasi R², uji mediasi.
+- 3.6 Pengujian Hipotesis — jelaskan prosedur Bootstrapping untuk memperoleh t-statistik tiap jalur hubungan, lalu bandingkan dengan t-tabel pada tingkat kepercayaan 95% (α = 0,05; batas 1,96): t-hitung < 1,96 → H0 diterima/Ha ditolak; t-hitung > 1,96 → H0 ditolak/Ha diterima (didorong p-value < 0,05). Sebutkan aturan lengkapnya lalu TABEL markdown kriteria keputusan uji hipotesis dengan PERSIS kolom "No | Hipotesis | H0 | H1 | Keputusan" untuk tiap jalur H1..Hn — jumlah hipotesis WAJIB sama dengan jalur kerangka berpikir Bab II dan rumusan masalah Bab I — ditutup 1 paragraf simpulan penerimaan/penolakan tiap hipotesis.\n`
     : kuant
     ? `Struktur wajib BAB III: ${(v.bab3 ? v.bab3.subs : []).map((s, i) => {
         const n = `3.${i + 1} ${s.label}`;
