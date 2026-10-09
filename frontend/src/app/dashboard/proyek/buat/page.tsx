@@ -31,6 +31,7 @@ export default function BuatSkripsiPage() {
   const [kampus, setKampus] = useState('');
   const [jurusan, setJurusan] = useState('');
   const [fakultas, setFakultas] = useState('');
+  const [konsentrasi, setKonsentrasi] = useState('');
   const [logo, setLogo] = useState('');
   const [gaya, setGaya] = useState('APA 7th');
   const [bahasa, setBahasa] = useState('Indonesia');
@@ -129,7 +130,7 @@ export default function BuatSkripsiPage() {
       if (scopeScopus) scopes.push('scopus');
       const r = await apiPost('/api/projects', {
         judul, jenis, metode, tahap,
-        identitas: { nama, nim, kampus, jurusan, fakultas, logo },
+        identitas: { nama, nim, kampus, jurusan, fakultas, konsentrasi, logo },
         citation_style: gaya, language: bahasa,
         min_year: tahun ? parseInt(tahun, 10) : null,
         ref_origin: asal, ref_scope: scopes.join(',') || 'umum', initial_data: dataAwal,
@@ -238,6 +239,10 @@ export default function BuatSkripsiPage() {
             <div>
               <label className="text-xs font-bold text-text-primary block mb-1">Fakultas</label>
               <input value={fakultas} onChange={(e) => setFakultas(e.target.value)} placeholder="Masukkan nama fakultas" className="w-full bg-bg-base border border-border-strong rounded-lg p-3 text-sm text-text-primary" />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-text-primary block mb-1">Konsentrasi <span className="font-normal text-text-secondary">(opsional, tampil di halaman judul)</span></label>
+              <input value={konsentrasi} onChange={(e) => setKonsentrasi(e.target.value)} placeholder="mis. Manajemen Sumber Daya Manusia" className="w-full bg-bg-base border border-border-strong rounded-lg p-3 text-sm text-text-primary" />
             </div>
           </div>
         </div>

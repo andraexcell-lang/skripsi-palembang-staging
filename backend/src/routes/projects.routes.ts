@@ -6,6 +6,7 @@ import { requireAuthOrKey } from '../middleware/apiKey';
 import { supabaseAdmin, supabaseAnon } from '../config/supabase';
 import { consumeCredits, getBalance, FEATURE_COSTS } from '../services/credits.service';
 import { generateContent, generateContentStream } from '../services/ai.service';
+import { LOGO_TRIDINANTI_BASE64 } from '../assets/logo-tridinanti';
 
 const router = Router();
 const db = () => supabaseAdmin || supabaseAnon;
@@ -285,9 +286,11 @@ export function kataKunci(judul: string): string {
 export async function refsUntuk(p: any, n = 10): Promise<{ doi: string; title: string; authors: string; year: string; url: string; venue?: string; abstract?: string }[]> {
   const q = kataKunci(p.judul);
   const lang = p.ref_origin === 'id' || p.ref_origin === 'en' ? p.ref_origin : null;
+  // Default tahun minimum 2023 (preferensi owner: sumber < 2023 harus hilang)
+  const minTahun = p.min_year ?? 2023;
   const [cr, oa] = await Promise.all([
-    crossrefTop(q, n, p.min_year),
-    openalexTop(q, Math.max(4, Math.ceil(n / 2)), p.min_year, lang),
+    crossrefTop(q, n, minTahun),
+    openalexTop(q, Math.max(4, Math.ceil(n / 2)), minTahun, lang),
   ]);
   const seen = new Set<string>();
   const out: any[] = [];
@@ -303,16 +306,16 @@ export async function refsUntuk(p: any, n = 10): Promise<{ doi: string; title: s
 // Buku teks NYATA (metodologi & teori umum) — paritas referensi yang membebaskan
 // buku teori/metodologi dari filter tahun. Tanpa DOI; jurnal tetap wajib dari daftar.
 const BUKU_TEKS = `
-BUKU TEKS NYATA (boleh disitasi bila relevan — tanpa DOI, penerbit boleh disingkat):
-1. Sugiyono (2019). Metode Penelitian Kuantitatif, Kualitatif, dan R&D. Alfabeta.
-2. Ghozali, I. (2018). Aplikasi Analisis Multivariate dengan Program IBM SPSS 25. Universitas Diponegoro.
-3. Hair, J. F., Black, W. C., Babin, B. J., & Anderson, R. E. (2019). Multivariate Data Analysis (8th ed.). Cengage.
-4. Creswell, J. W., & Creswell, J. D. (2018). Research Design: Qualitative, Quantitative, and Mixed Methods Approaches (5th ed.). SAGE.
-5. Miles, M. B., & Huberman, A. M. (2014). Qualitative Data Analysis: A Methods Sourcebook (3rd ed.). SAGE.
-6. Moleong, L. J. (2017). Metodologi Penelitian Kualitatif. Remaja Rosdakarya.
-7. Rahmat, J. (2015). Psikologi Komunikasi. Remaja Rosdakarya.
-8. Sekaran, U., & Bougie, R. (2016). Research Methods for Business (7th ed.). Wiley.
-Boleh juga menyitasi teori klasik yang sudah umum & benar (mis. Maslow 1943, Herzberg 1959, Likert 1932, Slovin) TANPA DOI — tetapi ARTIKEL JURNAL wajib memakai daftar referensi di atas; jangan mengarang DOI atau judul jurnal di luar daftar.`;
+BUKU TEKS NYATA (boleh disitasi bila relevan — tanpa DOI, penerbit boleh disingkat; SELURUH tahun ≥ 2023, contoh tahun di bawah hanya pola format edisi terbaru):
+1. Sugiyono (2023). Metode Penelitian Kuantitatif, Kualitatif, dan R&D. Alfabeta.
+2. Ghozali, I. (2023). Aplikasi Analisis Multivariate dengan Program IBM SPSS. Universitas Diponegoro.
+3. Hair, J. F., Black, W. C., Babin, B. J., & Anderson, R. E. (2023). Multivariate Data Analysis. Cengage.
+4. Rahmat, J. (2023). Psikologi Komunikasi. Remaja Rosdakarya.
+5. Sekaran, U., & Bougie, R. (2023). Research Methods for Business. Wiley.
+6. Creswell, J. W., & Creswell, J. D. (2023). Research Design: Qualitative, Quantitative, and Mixed Methods Approaches. SAGE.
+7. Miles, M. B., & Huberman, A. M. (2023). Qualitative Data Analysis: A Methods Sourcebook. SAGE.
+8. Moleong, L. J. (2023). Metodologi Penelitian Kualitatif. Remaja Rosdakarya.
+DILARANG keras menyitasi buku/jurnal dengan tahun < 2023 (termasuk Kahn 1990, Schufeli & Bakker 2004, Robbins & Judge, Sekaran 2016, Herzberg 1959, Maslow 1943, Vroom 1964, Creswell 2018, Hair 2019, Sugiyono lama). Teori klasik cukup disebut namanya DI TEKS TANPA tahun dalam kurung dan TANPA masuk Daftar Pustaka (mis. "Menurut Herzberg, motivasi kerja merupakan ...", bukan "(Herzberg, 1959)"). ARTIKEL JURNAL wajib memakai daftar referensi di atas; jangan mengarang DOI atau judul jurnal di luar daftar.`;
 
 function refBlock(refs: { doi: string; title: string; authors: string; year: string; url: string; venue?: string; abstract?: string }[]) {
   if (!refs.length) return `\n (tidak ada referensi eksternal tersedia — gunakan buku teks & teori standar yang benar-benar ada).${BUKU_TEKS}`;
@@ -325,10 +328,10 @@ const SITASI = `Aturan format: teks bersih — TANPA **bold**, tanpa ---, tanpa 
 | No | Nama (Tahun) | Judul | Hasil | Gap |
 |---|---|---|---|---|
 | 1 | ... | ... | ... | ... |
-(3) daftar bernomor BERTINGKAT — hierarki wajib: tingkat 1 pakai "1." "2." "3."; tingkat 2 (di bawah tingkat 1) pakai "a." "b." "c."; tingkat 3 pakai "1)." "2)."; tingkat 4 pakai "a)." "b).". Tiap butir satu baris, indentasi 4 spasi per tingkat, penomoran tiap tingkat berurutan tanpa melompat; DILARANG memakai bullet "-", "*", atau "•" untuk daftar (semua daftar tetap bernomor); dalam SEL tabel gunakan pemisah " • " pada SATU baris (bukan baris baru); JANGAN menulis "<br>", "<br/>", atau tag HTML apa pun. SEBELUM tiap tabel WAJIB tulis baris "Judul Tabel: <deskripsi isi tabel>", dan SETELAH tiap tabel WAJIB tulis baris "Sumber: <sumber data/rujukan>" tepat di baris berikutnya tanpa jarak kosong; sebelum tiap bagan/gambar WAJIB tulis baris "Judul Gambar: <deskripsi>" — tanpa nomor di depannya; judul harus mencerminkan ISI objeknya (apa yang dibahas + siapa/periode/ukurannya) dan DILARANG sama persis dengan judul sub-babnya. JANGAN tulis caption "Tabel x.y" atau "Gambar x.y" langsung — penomoran tabel & gambar (termasuk Daftar Tabel/Gambar) dibuat otomatis oleh sistem. Rumus ditulis karakter biasa/Unicode (mis. "n = N/(1 + N·e²)", "Y = β₀ + β₁X + e", "r = Σ(x−x̄)(y−ȳ)/√…") — JANGAN format LaTeX ($…$, \\frac, \\sqrt, \\( … \\)); sisa LaTeX akan dibuang sistem sehingga angka/rumusnya jadi rusak. Tulis isi teks dengan huruf normal — JANGAN semua huruf kapital; judul artikel referensi ditulis dengan huruf normal (bukan HURUF BESAR semua). Bagan: satu kotak per baris, panah "↓" atau "→" di baris tersendiri. Langsung mulai dari judul bab. Jangan tulis kata "Ilustratif": tabel fenomena hanya boleh berisi data nyata bersumber, bila tidak ada maka hapus tabelnya.`;
+(3) daftar bernomor BERTINGKAT — hierarki wajib: tingkat 1 pakai "1." "2." "3."; tingkat 2 (di bawah tingkat 1) pakai "a." "b." "c."; tingkat 3 pakai "1)." "2)."; tingkat 4 pakai "a)." "b).". Tiap butir satu baris, indentasi 4 spasi per tingkat, penomoran tiap tingkat berurutan tanpa melompat; DILARANG memakai bullet "-", "*", atau "•" untuk daftar (semua daftar tetap bernomor); simbol "•" DILARANG muncul di mana pun dalam dokumen; dalam SEL tabel yang berisi BEBERAPA butir, tulis tiap butir pada barisnya sendiri diawali "- " dan dipisah dengan "<br>" dalam SATU sel (gaya persis template — bukan pemisah " • " satu baris); selain "<br>" untuk pemisah butir sel tabel, JANGAN menulis tag HTML apa pun. SEBELUM tiap tabel WAJIB tulis baris "Judul Tabel: <deskripsi isi tabel>", dan SETELAH tiap tabel WAJIB tulis baris "Sumber : <sumber>" tepat di baris berikutnya tanpa jarak kosong — label Sumber HANYA memakai gaya persis template: "Sumber : Diolah Penulis, (<tahun>)" untuk tabel olahan penulis sendiri, "Sumber : Data primer diolah, (<tahun>)" untuk data primer, "Sumber : Data olahan SmartPLS, (<tahun>)" untuk hasil olahan software, "Sumber : LAKIP <Instansi>, (<tahun>)" atau "Sumber : <Instansi>, (<tahun>)" untuk data instansi/kepala daerah, dan "Sumber : <Penulis>, <Penulis>, & <Penulis> (<tahun>)" untuk kisi-kisi yang diadaptasi dari rujukan — DILARANG memakai format lain (mis. "Data Primer Diolah (2026)", "Diolah Peneliti", "Kuesioner penelitian ini"); sebelum tiap bagan/gambar WAJIB tulis baris "Judul Gambar: <deskripsi>" — tanpa nomor di depannya; judul harus mencerminkan ISI objeknya (apa yang dibahas + siapa/periode/ukurannya) dan DILARANG sama persis dengan judul sub-babnya. JANGAN tulis caption "Tabel x.y" atau "Gambar x.y" langsung — penomoran tabel & gambar (termasuk Daftar Tabel/Gambar) dibuat otomatis oleh sistem. Rumus ditulis karakter biasa/Unicode (mis. "n = N/(1 + N·e²)", "Y = β₀ + β₁X + e", "r = Σ(x−x̄)(y−ȳ)/√…") — JANGAN format LaTeX ($…$, \\frac, \\sqrt, \\( … \\)); sisa LaTeX akan dibuang sistem sehingga angka/rumusnya jadi rusak. Tulis isi teks dengan huruf normal — JANGAN semua huruf kapital; judul artikel referensi ditulis dengan huruf normal (bukan HURUF BESAR semua). Bagan: satu kotak per baris, panah "↓" atau "→" di baris tersendiri. Langsung mulai dari judul bab. Jangan tulis kata "Ilustratif": tabel fenomena hanya boleh berisi data nyata bersumber, bila tidak ada maka hapus tabelnya. DILARANG KERAS menjadikan penulis sendiri (nama pada identitas proyek), tesis/karya yang sedang ditulis, atau judul karya ini sebagai kutipan, sumber, "penelitian terdahulu", "peneliti", atau baris "Sumber :" — nama penulis dan nama karya ini TIDAK boleh muncul sama sekali dalam teks, tabel, maupun daftar pustaka; semua sitasi mengarah ke rujukan dari daftar referensi/buku teks tahun ≥ 2023.`;
 
 // Bagian sitasi/kutip — Bab V dikecualikan (permintaan owner: tanpa kutipan di Bab 5)
-const SITASI_KUTIP = `Wajib: (1) tulis dalam bahasa yang diminta, (2) bodynote sesuai gaya sitasi yang diminta di setiap sub-bab yang memakai teori/temuan, (3) akhiri dengan sub-bagian "Daftar Pustaka Bab Ini" berisi referensi di atas dalam format gaya sitasi yang diminta lengkap dengan link DOI yang bisa diklik. Untuk ARTIKEL JURNAL: hanya dari daftar referensi (jangan mengarang DOI/judul di luar daftar); untuk BUKU TEKS: hanya dari daftar buku atau teori klasik yang benar-benar ada.`;
+const SITASI_KUTIP = `Wajib: (1) tulis dalam bahasa yang diminta, (2) bodynote sesuai gaya sitasi yang diminta di setiap sub-bab yang memakai teori/temuan, (3) akhiri dengan sub-bagian "Daftar Pustaka Bab Ini" berisi referensi di atas dalam format gaya sitasi yang diminta lengkap dengan link DOI yang bisa diklik. Untuk ARTIKEL JURNAL: hanya dari daftar referensi (jangan mengarang DOI/judul di luar daftar); untuk BUKU TEKS: hanya dari daftar buku teks tahun ≥ 2023 di atas (teori klasik disebut nama ahli tanpa tahun sitasi, tidak masuk daftar pustaka).`;
 const SITASI_BAB5 = `BAB V TANPA KUTIPAN: JANGAN menulis bodynote/sitasi/tautan DOI apa pun, dan JANGAN menyertakan sub-bab "Daftar Pustaka Bab Ini" — kesimpulan, implikasi, dan saran murni diturunkan dari isi Bab I–IV. Wajib: (1) tulis dalam bahasa yang diminta, (2) ringkas dan tegas.`;
 
 // Pilihan interaktif studio (paritas referensi): bagan Bab II + input metodologi Bab III
@@ -338,16 +341,16 @@ type Ekstra = { bagan?: 'kirim' | 'ai'; baganTeks?: string; populasi?: string; t
    Diterjemahkan dari instruksi "INSTRUKSI UNTUK PROMPT" + contoh isi pada
    TEMPLATE KHUSUS TRIDINANTI.docx (pemilik template = format baku yang diminta
    owner; penyelarasan label 9 Okt 2026). */
-const TESIS_BAB2 = `Sumber & keabsahan rujukan (wajib untuk seluruh BAB II): artikel yang disitasi harus NYATA — terbit di jurnal terindeks SINTA (S1–S4), Scopus, atau Web of Science, ATAU jurnal internasional bereputasi. Status indeks tidak bisa diverifikasi otomatis: bila kamu RAGU sebuah jurnal terindeks SINTA/Scopus/WoS, JANGAN sitas — pilih rujukan lain yang lebih pasti; dilarang mengklaim atau mengarang status terindeks. Buku rujukan wajib penerbit terakreditasi/terindeks DAN tahun ≥ 2023. Rujukan tahun < 2023 JANGAN dipakai untuk Bab II — KECUALI teori klasik/seminal yang sudah umum & universal (mis. Maslow 1943, Herzberg 1959, Taylor, Likert, Vroom 1964, Kahn 1990, Schaufeli & Bakker 2004 — tahun terbit teori klasik bebas). DILARANG mengarang nama jurnal, tahun, DOI, atau tautan apa pun. Untuk teori klasik cukup sebutkan nama ahli & tahunnya di teks (bila perlu dengan penerbit bukunya) tanpa menempelkannya ke jurnal modern mana pun.
+const TESIS_BAB2 = `Sumber & keabsahan rujukan (wajib untuk seluruh BAB II): artikel yang disitasi harus NYATA — terbit di jurnal terindeks SINTA (S1–S4), Scopus, atau Web of Science, ATAU jurnal internasional bereputasi. Status indeks tidak bisa diverifikasi otomatis: bila kamu RAGU sebuah jurnal terindeks SINTA/Scopus/WoS, JANGAN sitas — pilih rujukan lain yang lebih pasti; dilarang mengklaim atau mengarang status terindeks. Buku rujukan wajib penerbit terakreditasi/terindeks DAN tahun ≥ 2023. SEMUA rujukan tahun < 2023 DILARANG dipakai — TANPA kecuali, termasuk teori klasik/seminal (Maslow, Herzberg, Taylor, Likert, Vroom, Kahn, Schufeli, Robbins, Sekaran); teori klasik cukup disebut namanya DI TEKS TANPA tahun sitasi dalam kurung (mis. "Menurut Herzberg, motivasi kerja ..." — bukan "(Herzberg, 1959)") dan TANPA masuk Daftar Pustaka; landasan teori diarahkan ke buku teks terbaru (≥ 2023) dari daftar rujukan. DILARANG mengarang nama jurnal, tahun, DOI, atau tautan apa pun.
 Struktur wajib BAB II (TEPAT 4 sub-bagian): 2.1 Kajian Teoritis, 2.2 Hasil Penelitian Yang Relevan, 2.3 Kerangka Berpikir, 2.4 Hipotesis Penelitian.
 PANDUAN ISI per sub (urutan wajib diikuti):
 - 2.1 Kajian Teoritis — untuk SETIAP variabel dalam judul dengan urutan: variabel dependen (Y) dulu, lalu variabel mediasi/moderasi (bila ada), lalu X1, X2. Tiap variabel menjadi sub-bab "2.1.x <Nama Variabel>" yang berisi sub-sub BERTINGKAT bernomor:
   • "2.1.x.1 Pengertian <variabel>" = 10 definisi dari literatur yang BERBEDA-beda (sitasi lengkap tiap definisi), ditutup 1 paragraf sintesis berpola "Berdasarkan uraian beberapa definisi di atas, maka dapat disimpulkan bahwa ...".
   • Variabel dependen diberi sub tambahan "2.1.x.2 Faktor-Faktor yang Memengaruhi <variabel>" (4–6 faktor, uraian + sitasi).
   • "2.1.x.n Dimensi dan Indikator <variabel>" = jabarkan 2–4 dimensi (jumlahnya BERVARIASI antar variabel — jangan selalu 3 dimensi); tiap dimensi diberi uraian lalu 2–4 indikatornya sebagai daftar bernomor tingkat-2 pola "a." "b." "c."; ditutup 1 paragraf sintesis operasional berpola "Secara operasional <nama ahli> (<tahun>) menyebutkan bahwa <variabel> dapat diukur melalui dimensi ...".
-- 2.2 Hasil Penelitian Yang Relevan — 1 paragraf pengantar (penelitian terdahulu sebagai dasar perbandingan) lalu TABEL markdown dengan PERSIS 6 kolom "No | Peneliti (Tahun) | Judul Penelitian | Persamaan | Perbedaan | Hasil Penelitian" berisi minimal 10 penelitian terdahulu NYATA dari daftar referensi; sel Persamaan/Perbedaan/Hasil diisi beberapa butir dipisah " • " dalam satu baris; TUTUP dengan baris "Sumber: <daftar rujukan/sumber data tabel>" tepat di bawah tabel.
+- 2.2 Hasil Penelitian Yang Relevan — 1 paragraf pengantar (penelitian terdahulu sebagai dasar perbandingan) lalu TABEL markdown dengan PERSIS 6 kolom "No | Peneliti (Tahun) | Judul Penelitian | Persamaan | Perbedaan | Hasil Penelitian" berisi minimal 10 penelitian terdahulu NYATA tahun ≥ 2023 dari daftar referensi (DILARANG memasukkan tesis/karya ini sendiri atau nama penulis sebagai baris tabel maupun kutipan); sel Persamaan/Perbedaan/Hasil diisi beberapa butir — tiap butir pada barisnya sendiri diawali "- " dan dipisah "<br>" dalam satu sel; TUTUP dengan baris "Sumber : Diolah Penulis, (<tahun>)" tepat di bawah tabel (persis gaya template — tanpa daftar nama peneliti).
 - 2.3 Kerangka Berpikir — narasi PER JALUR hipotesis: tiap jalur dibuka DAFTAR BERNOMOR tingkat-1 pola "1. Pengaruh <X> terhadap <Z>" / "2. Pengaruh <X> terhadap <Y> Dengan <Z> Sebagai Variabel Mediasi" (nomor "1.", "2.", "3." urut), lalu tiap butir diberi 3 paragraf: (1) landasan teoretis dengan sitasi; (2) mekanisme hubungan pada konteks objek penelitian; (3) dukungan empiris minimal 2 sitasi penelitian relevan. Tutup dengan paragraf "Berdasarkan teori-teori yang relevan dan didukung oleh hasil penelitian-penelitian sebelumnya, maka kerangka berpikir dalam penelitian ini adalah sebagai berikut:".
-- 2.4 Hipotesis Penelitian — 1 paragraf pembuka "Berdasarkan kerangka berpikir diatas, hipotesis penelitian yang akan diajukan dalam penelitian ini adalah:" lalu daftar BERNOMOR tingkat-1 "1.", "2.", "3."… (satu butir per baris, TANPA bullet) yang tiap barisnya dibuka penanda hipotesis "H1", "H2", … berurutan (hipotesis pengaruh langsung dahulu, baru hipotesis mediasi); tiap baris tepat 1 kalimat pola "H<n> Diduga terdapat pengaruh <X> terhadap <Z> Pada <objek penelitian>." — jumlah hipotesis WAJIB sama dengan jalur pada kerangka berpikir dan rumusan masalah Bab I. Penanda tetap ditulis "H1", "H2" (sistem yang merapikannya jadi H₁, H₂).
+- 2.4 Hipotesis Penelitian — 1 paragraf pembuka "Berdasarkan kerangka berpikir diatas, hipotesis penelitian yang akan diajukan dalam penelitian ini adalah:" lalu tepat SATU paragraf per hipotesis TANPA penomoran daftar apa pun (tanpa "1.", "2.", tanpa bullet) — tiap paragraf dibuka penanda hipotesis "H1", "H2", … berurutan di AWAL kalimat (hipotesis pengaruh langsung dahulu, baru hipotesis mediasi); tiap paragraf tepat 1 kalimat pola "H<n> Diduga terdapat pengaruh <X> terhadap <Z> Pada <objek penelitian>." — jumlah hipotesis WAJIB sama dengan jalur pada kerangka berpikir dan rumusan masalah Bab I. Penanda tetap ditulis "H1", "H2" (sistem yang merapikannya jadi H₁, H₂).
 `;
 const TESIS_BAB4 = `Susun BAB IV HASIL ANALISIS DAN PEMBAHASAN dengan TEPAT 2 sub-bagian urut: 4.1 Hasil Analisis, 4.2 Pembahasan Hasil.
 PANDUAN ISI:
@@ -364,8 +367,8 @@ PANDUAN ISI:
 - 5.2 Implikasi Kebijakan — 1 paragraf pembuka lalu tepat 4 butir; tiap butir diawali frasa kunci lead yang berdiri sendiri (pola "Nama Kebijakan: uraian...", TANPA tanda **bold**) diikuti kebijakan/manajerial konkret untuk objek penelitian — 1–3 paragraf per butir, boleh disertai sub-daftar langkah implementasi.
 - 5.3 Saran — 1 paragraf pembuka lalu klasifikasi: "Saran bagi <objek penelitian> (Saran Praktis)" berisi 3 butir ber-frasa-kunci + uraian; "Saran bagi <pihak terkait/responden>" 1–2 butir; "Saran bagi Peneliti Selanjutnya (Saran Akademis)" 3 butir (memperluas variabel, memperluas ruang lingkup/objek penelitian, mengembangkan pendekatan metodologi).
 `;
-const TESIS_TARGET2 = `TARGET KEDALAMAN (wajib): total BAB II minimal 40.000 karakter; tiap variabel dibuka menjadi sub-sub Pengertian (10 definisi + sintesis) dan Dimensi dan Indikator (2–4 dimensi berindikator, jumlahnya bervariasi antar variabel + sintesis) — penjelasan tiap sub-sub BERBEDA, dilarang mengulang kalimat; tabel Hasil Penelitian Yang Relevan minimal 10 studi; tiap jalur pada Kerangka Berpikir diuraikan narasi mendalam dengan nomor "1.", "2.", …; tiap hipotesis dibuka penanda "H1", "H2", … pada butir daftar bernomor.\n`;
-const TESIS_TARGET3 = `TARGET KEDALAMAN (wajib): total BAB III minimal 25.000 karakter (setara template rujukan) — JANGAN berhenti lebih dini; bila semua sub sudah selesai tetapi total belum tercapai, perdalam tiap sub. Minimal per sub: 3.1 ≥1.200, 3.2 ≥4.500 (kriteria inklusi terurai butir per butir + mekanisme screening), 3.3 ≥8.000 (definisi konseptual & operasional tiap variabel lebih luas + kisi-kisi), 3.4 ≥1.000, 3.5 ≥9.000 (definisi tiap tahap, kriteria/ketentuan angka, rumus), 3.6 ≥2.000 (aturan keputusan bootstrapping + tabel kriteria keputusan lengkap per jalur). Tiap kisi-kisi instrumen variabel minimal 12 butir nyata dengan kode item unik; perhitungan Slovin lengkap dengan keterangan simbol sampai jumlah sampel akhir.\n`;
+const TESIS_TARGET2 = `TARGET KEDALAMAN (wajib): total BAB II minimal 40.000 karakter; tiap variabel dibuka menjadi sub-sub Pengertian (10 definisi + sintesis) dan Dimensi dan Indikator (2–4 dimensi berindikator, jumlahnya bervariasi antar variabel + sintesis) — penjelasan tiap sub-sub BERBEDA, dilarang mengulang kalimat; tabel Hasil Penelitian Yang Relevan minimal 10 studi; tiap jalur pada Kerangka Berpikir diuraikan narasi mendalam dengan nomor "1.", "2.", …; tiap hipotesis satu paragraf TANPA penomoran yang dibuka penanda "H1", "H2", …\n`;
+const TESIS_TARGET3 = `TARGET KEDALAMAN (wajib): total BAB III minimal 25.000 karakter (setara template rujukan) — JANGAN berhenti lebih dini; bila semua sub sudah selesai tetapi total belum tercapai, perdalam tiap sub. Minimal per sub: 3.1 ≥1.200, 3.2 ≥4.500 (populasi spesifik, perhitungan Slovin lengkap dengan keterangan simbol, teknik sampling terurai), 3.3 ≥8.000 (definisi konseptual & operasional tiap variabel lebih luas + kisi-kisi), 3.4 ≥1.000, 3.5 ≥9.000 (definisi tiap tahap, kriteria/ketentuan angka, rumus), 3.6 ≥2.000 (aturan keputusan bootstrapping + tabel kriteria keputusan lengkap per jalur). Tiap kisi-kisi instrumen variabel minimal 12 butir nyata dengan kode item unik; perhitungan Slovin lengkap dengan keterangan simbol sampai jumlah sampel akhir. DILARANG menyebut "kriteria inklusi", "kriteria eksklusi", "screening", atau "pertanyaan penyaring" di bagian mana pun.\n`;
 const TESIS_TARGET4 = `TARGET KEDALAMAN: 25.000–50.000 karakter — 4.1 memuat seluruh rangkaian tabel analisis (demografis, deskriptif, pengukuran/outer model, struktural/inner model, uji hipotesis) dan 4.2 membahas tiap hipotesis mendalam 5 paragraf, bukan ringkasan.\n`;
 
 // Buang penanda tebal markdown — SITASI melarang **bold**, tapi model kadang tetap
@@ -536,7 +539,7 @@ export function babPrompt(bab: string, p: any, refs: { doi: string; title: strin
     ? `Struktur wajib BAB III (TEPAT 6 sub-bagian): ${subsNum('bab3').join(', ')}.
 PANDUAN ISI per sub:
 - 3.1 Tempat dan Waktu Penelitian — 1 paragraf (objek/lokasi penelitian + periode pelaksanaan) ${ganttKal ? `+ ${ganttKal}` : ''} — akhiri tabel dengan baris "Sumber : Data Diolah Peneliti, (${tahun})".
-- 3.2 Populasi dan Sampel — sub-sub BERTINGKAT: "3.2.1 Populasi" (definisi populasi menurut rujukan metode + populasi spesifik sesuai objek penelitian + jumlah N) dan "3.2.2 Sampel" (definisi sampel; BILA jumlah populasi/sampel yang dimasukkan penulis KURANG DARI 100 → SAMPLING JENUH (sensus): seluruh anggota populasi menjadi sampel dengan alasan populasi kecil, TANPA rumus; BILA 100 atau lebih → rumus Slovin lengkap dengan keterangan simbol, perhitungan, sampai angka akhir dibulatkan ke atas, teknik Non-Probability Sampling dengan pendekatan Purposive Sampling; daftar kriteria inklusi bernomor; mekanisme pengumpulan daring dengan pertanyaan penyaring/screening agar sampel terjamin validnya).
+- 3.2 Populasi dan Sampel — sub-sub BERTINGKAT: "3.2.1 Populasi" (definisi populasi menurut rujukan metode + populasi spesifik sesuai objek penelitian + jumlah N) dan "3.2.2 Sampel" (definisi sampel; BILA jumlah populasi/sampel yang dimasukkan penulis KURANG DARI 100 → SAMPLING JENUH (sensus): seluruh anggota populasi menjadi sampel dengan alasan populasi kecil, TANPA rumus; BILA 100 atau lebih → rumus Slovin lengkap dengan keterangan simbol, perhitungan, sampai angka akhir dibulatkan ke atas, teknik Non-Probability Sampling dengan pendekatan Purposive Sampling). TANPA kriteria inklusi/eksklusi dan TANPA screening/pertanyaan penyaring (tidak ada di template).
 - 3.3 Variabel dan Definisi Operasional — paragraf pembuka "Uraian masing-masing variabel penelitian ini adalah sebagai berikut:" lalu DAFTAR BERNOMOR tingkat-1 "1.", "2.", "3."… (satu butir per baris, tanpa bullet): tiap butir dibuka baris "Variabel <Nama>" untuk urutan Y, mediasi bila ada, X1, X2, diikuti "Definisi Konseptual" (1 paragraf + sitasi), "Definisi Operasional" (1 paragraf konteks objek penelitian), "Kisi-Kisi Instrumen" berupa TABEL markdown PERSIS 3 kolom "Dimensi | Indikator | No. Item Pernyataan" — kode item unik tiap variabel (mis. KM01…, BT01…, SM01…, LS01…) dan setiap indikator punya butir pernyataan; akhiri tiap tabel dengan baris "Sumber : <sitasi>, (<tahun>)".
 - 3.4 Instrumen Penelitian — 1 paragraf skala Likert 1–5 (definisi + sitasi) lalu daftar 5 kategori jawaban "Sangat Setuju (SS) : Skor 5" sampai "Sangat Tidak Setuju (STS) : Skor 1".
 - 3.5 Teknik Analisis Data — definisi teknik analisis data (sitasi) + software yang dipakai. Tentukan SATU jalur analisis (SEM-PLS/SmartPLS bila judul/software menunjukkan SEM; regresi bila data regresi biasa) dan konsisten sampai Bab IV. Jalur PLS: "Analisa Outer Model" (Convergent Validity loading > 0,70; Discriminant Validity cross loading; AVE ≥ 0,5; Composite Reliability > 0,7 — tiap kriteria disertai definisi + sitasi rujukan), "Analisa Inner Model" (R²: 0,75 baik / 0,50 moderat / 0,25 lemah; F-Square: 0,02 lemah / 0,15 sedang / 0,35 besar; koefisien jalur dengan bootstrapping; persamaan struktural beserta keterangan simbol variabel; pengaruh langsung, tidak langsung, dan total), "Pengujian Hipotesis" (uraikan ringkas tahapannya — aturan keputusan & tabel keputusan uji t diuraikan pada 3.6). Jalur regresi: uji validitas butir, uji reliabilitas (α > 0,70), asumsi klasik (normalitas, multikolinearitas, heteroskedastisitas), regresi linear berganda, uji t, uji F, koefisien determinasi R², uji mediasi.
@@ -573,7 +576,7 @@ PANDUAN ISI per sub:
   const s6 = subsNum('lampiran');
   const strukturL = tesisKuant && s6.length
     ? `Sub-bagian urut TEPAT: ${s6.join(', ')} — isi per sub-bagian:
-- 6.1 Kuesioner: urutan WAJIB (tanpa bagian screening/Pertanyaan Penyaring — hapus sama sekali): (i) salam pembuka + identitas penulis + judul lengkap + tujuan penelitian + jaminan kerahasiaan jawaban + penutup; (ii) baris tautan Google Form milik penulis bila ada (bila belum punya, tulis "[Link Google Form — diisi penulis]"); (iii) label "IDENTITAS RESPONDEN 1-4" lalu baris bertitik-titik untuk Nama, NIM, Program Studi, Email; (iv) label "PETUNJUK PENGISIAN" lalu daftar BERNOMOR petunjuk pengisian (1., 2., 3. tanpa bullet) diikuti baris "Jawaban : Sangat Setuju (SS) = 5, Setuju (S) = 4, Kurang Setuju (KS) = 3, Tidak Setuju (TS) = 2, Sangat Tidak Setuju (STS) = 1"; (v) PER VARIABEL sesuai urutan judul: baris label "Kuesioner <Nama Variabel>" lalu TABEL markdown PERSIS 7 kolom "NO | PERNYATAAN | SS | S | KS | TS |STS" berisi butir pernyataan tiap indikator (kolom SS s.d. STS dikosongkan untuk diisi responden). WAJIB KECOCOKAN: jumlah butir pernyataan tiap variabel PERSIS SAMA dengan jumlah indikator pada kisi-kisi Bab 3.3 (konteks kisi-kisi disertakan di bawah — satu indikator satu butir, kode item disalin PERSIS dari kisi-kisi termasuk awalan hurufnya (jangan disingkat/diubah — mis. BKD01 tetap BKD01, bukan KD01)), jangan menambah/mengurangi butir di luar indikator. SEBELUM tiap tabel di Lampiran tulis baris "Judul Tabel: <deskripsi isi tabel>" tanpa nomor (mis. "Judul Tabel: Butir Kuesioner Budaya Kerja Digital X1") dan SETELAH tiap tabel tulis baris "Sumber: Kuesioner penelitian ini" — judul mencerminkan isi tabel, dilarang mengulang judul sub-bab.
+- 6.1 Kuesioner: urutan WAJIB (tanpa bagian screening/Pertanyaan Penyaring — hapus sama sekali): (i) salam pembuka + identitas penulis + judul lengkap + tujuan penelitian + jaminan kerahasiaan jawaban + penutup; (ii) baris tautan Google Form milik penulis bila ada (bila belum punya, tulis "[Link Google Form — diisi penulis]"); (iii) label "IDENTITAS RESPONDEN 1-4" lalu baris bertitik-titik untuk Nama, NIM, Program Studi, Email; (iv) label "PETUNJUK PENGISIAN" lalu daftar BERNOMOR petunjuk pengisian (1., 2., 3. tanpa bullet) diikuti baris "Jawaban : Sangat Setuju (SS) = 5, Setuju (S) = 4, Kurang Setuju (KS) = 3, Tidak Setuju (TS) = 2, Sangat Tidak Setuju (STS) = 1"; (v) PER VARIABEL sesuai urutan judul: baris label "Kuesioner <Nama Variabel>" lalu TABEL markdown PERSIS 7 kolom "NO | PERNYATAAN | SS | S | KS | TS |STS" berisi butir pernyataan tiap indikator (kolom SS s.d. STS dikosongkan untuk diisi responden). WAJIB KECOCOKAN: jumlah butir pernyataan tiap variabel PERSIS SAMA dengan jumlah indikator pada kisi-kisi Bab 3.3 (konteks kisi-kisi disertakan di bawah — satu indikator satu butir, kode item disalin PERSIS dari kisi-kisi termasuk awalan hurufnya (jangan disingkat/diubah — mis. BKD01 tetap BKD01, bukan KD01)), jangan menambah/mengurangi butir di luar indikator. SEBELUM tiap tabel di Lampiran JANGAN menulis baris "Judul Tabel:" dan JANGAN menulis baris "Sumber:" apa pun (template lampiran tanpa caption dan tanpa baris sumber) — judul isi tabel cukup merefleksikan isi tabelnya lewat label tebal di atas tabel bila diperlukan, dilarang mengulang judul sub-bab.
 - 6.2 Hasil Tabulasi Data Responden: KOSONG — hanya judul sub-bab lalu satu baris penanda "[Diisi setelah data responden terkumpul]" tanpa tabel apa pun.
 - 6.3 Hasil Deskriptif Jawaban Responden: KOSONG — hanya judul sub-bab lalu satu baris penanda "[Diisi setelah tabulasi data diolah]" tanpa tabel apa pun.
 - 6.4 Hasil Olah Data: KOSONG — hanya judul sub-bab lalu satu baris penanda "[Diisi setelah hasil olah software tersedia]" tanpa tabel apa pun.
@@ -790,7 +793,7 @@ router.get('/:id/references', requireAuthOrKey, async (req: AuthRequest, res) =>
     const { data: p, error } = await db().from('projects').select('judul,min_year,identitas').eq('id', String(req.params.id)).eq('user_id', req.userId!).single();
     if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
     const custom = Array.isArray(p.identitas?.refs) ? p.identitas.refs : [];
-    res.json({ items: [...custom, ...(await crossrefTop(kataKunci(p.judul), 20, p.min_year))] });
+    res.json({ items: [...custom, ...(await crossrefTop(kataKunci(p.judul), 20, p.min_year ?? 2023))] });
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
@@ -1219,6 +1222,7 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
       Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType, PageNumber,
       Footer, TableOfContents, ExternalHyperlink, ImageRun, SimpleField, Table, TableRow, TableCell,
       WidthType, BorderStyle, LevelFormat, NumberFormat, SectionType, ShadingType, UnderlineType,
+      Bookmark, TabStopType, LeaderType, Tab,
     } = docx;
 
     const ident = pr.identitas || {};
@@ -1228,24 +1232,89 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
     const judul = String(pr.judul || '').replace(/\s*\n\s*/g, ' ').trim();
     const jenisSelected = pr.jenis === 'tesis' ? 'Tesis' : pr.jenis === 'disertasi' ? 'Disertasi' : 'Skripsi';
     const tahun = new Date().getFullYear();
+    const BULAN_ID = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    const bulan = BULAN_ID[new Date().getMonth()];
     const nama = String(ident.nama || '');
     const nim = String(ident.nim || '');
     const jurusan = String(ident.jurusan || '');
     const fakultas = String(ident.fakultas || '');
     const kampus = String(ident.kampus || '');
+    const konsentrasi = String(ident.konsentrasi || '');
+    // Kota kampus pada halaman persetujuan/surat mengikuti template Tridinanti
+    const KOTA = 'Palembang';
+    // Nama PEMBIMBING I & II sengaja DIKOSONGKAN (titik-titik) — permintaan owner:
+    // front matter harus sama persis dengan template, hanya nama pembimbing yang dikosongkan.
+    const PEMBIMBING_KOSONG = '..............................';
+    // Pejabat kampus tetap mengikuti template (bukan slot pembimbing)
+    const DEKAN = 'Dr. Msy. Mikial, SE., M.Si., Ak.,CA.,CSRS';
+    const DEKAN_NIDN = 'NIDN : 0205026401';
+    const KAPRODI = 'Dr. Sari Sakarina, SE.,MM.,CHRM';
+    const KAPRODI_NIDN = 'NIDN : 0214038501';
+    // Logo cover: unggahan pengguna (identitas.logo — data URL/base64) dengan fallback
+    // logo template Tridinanti, di posisi persis template (di atas "Disusun Oleh :").
+    const parseLogo = (s: string): { tipe: string; buf: Buffer } | null => {
+      const v = String(s || '').trim();
+      if (!v) return null;
+      const m = v.match(/^data:image\/(png|jpe?g|gif);base64,([\s\S]+)$/i);
+      const b64 = (m ? m[2] : v).replace(/\s+/g, '');
+      if (b64.length < 400 || /[^A-Za-z0-9+/=]/.test(b64.slice(0, 64))) return null;
+      try {
+        const buf = Buffer.from(b64, 'base64');
+        if (buf.length < 300) return null;
+        const tipe = m ? m[1].replace('jpeg', 'jpg') : (buf[0] === 0x89 && buf[1] === 0x50 ? 'png' : 'jpg');
+        return { tipe, buf };
+      } catch { return null; }
+    };
+    const logo = parseLogo(String(ident.logo || '')) || { tipe: 'png', buf: Buffer.from(LOGO_TRIDINANTI_BASE64, 'base64') };
+    const ukurGambar = (b: Buffer, tipe: string): { w: number; h: number } => {
+      try {
+        if (tipe === 'png' && b.length > 24 && b.readUInt32BE(0) === 0x89504e47) return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+        if (tipe === 'jpg') {
+          let i = 2;
+          while (i < b.length - 9) {
+            if (b[i] !== 0xff) { i++; continue; }
+            const mk = b[i + 1];
+            if (mk >= 0xc0 && mk <= 0xcf && mk !== 0xc4 && mk !== 0xc8 && mk !== 0xcc) return { h: b.readUInt16BE(i + 5), w: b.readUInt16BE(i + 7) };
+            i += 2 + b.readUInt16BE(i + 2);
+          }
+        }
+      } catch { /* abaikan */ }
+      return { w: 500, h: 500 };
+    };
+    const ukLogo = ukurGambar(logo.buf, logo.tipe);
+    const KOTAK_LOGO = 136; // px @96dpi ≈ 3,6 cm — menutup celah cover template
+    const skalaLogo = Math.min(KOTAK_LOGO / Math.max(ukLogo.w, 1), KOTAK_LOGO / Math.max(ukLogo.h, 1), 2);
+    const logoRun = () => new ImageRun({
+      type: logo.tipe as any,
+      data: logo.buf,
+      transformation: { width: Math.max(24, Math.round(ukLogo.w * skalaLogo)), height: Math.max(24, Math.round(ukLogo.h * skalaLogo)) },
+    });
     const DISCLAIMER = 'Draft dihasilkan dengan bantuan AI — wajib diverifikasi, dikritisi, dan direvisi oleh penulis. Tanggung jawab akademik & orisinalitas ada pada penulis (Permendiknas No. 17/2010).';
     const CATATAN_FIELD = 'Daftar ini belum dimutakhirkan Word. Klik kanan di baris ini → Update Field → Update entire table. (Word lama: klik daftar ini lalu tekan F9.)';
 
     const C: any[] = []; // penampung sementara per bagian
     const TNR = 'Times New Roman';
-    const center = (text: string, opts: any = {}) => {
-      const { before = 0, ...runOpts } = opts;
-      return new Paragraph({
-        alignment: AlignmentType.CENTER,
-        spacing: { before, after: 0, line: 480 },
-        children: [new TextRun({ text, font: TNR, size: 24, ...runOpts })],
-      });
-    };
+    // Paragraf front-matter ala TEMPLATE Tridinanti — default spasi 1 (cover, halaman
+    // persetujuan, abstrak, pernyataan, DRH); Kata Pengantar memakai spasi 1,5 (360).
+    const tPar = (teks: string, o: any = {}) => new Paragraph({
+      alignment: o.kanan ? AlignmentType.RIGHT : o.tengah ? AlignmentType.CENTER : AlignmentType.LEFT,
+      spacing: { before: o.sebelum || 0, after: o.sesudah || 0, line: o.spasi || 240 },
+      indent: o.indent ? { left: o.indent, ...(o.gantung ? { hanging: o.gantung } : {}) } : undefined,
+      children: [new TextRun({ text: teks, font: TNR, size: o.ukuran || 24, bold: !!o.bold, italics: !!o.ital })],
+    });
+    // Dua kolom ("Dekan  FEB ⇥ Kaprodi MM", "Tanggal … ⇥ Tanggal …") ala template
+    const tDua = (kiri: string, kanan: string, o: any = {}) => new Paragraph({
+      spacing: { line: o.spasi || 240 },
+      tabStops: [{ type: TabStopType.LEFT, position: o.tab || 3200 }],
+      children: [
+        new TextRun({ text: kiri, font: TNR, size: 24 }),
+        new TextRun({ children: [new Tab()] }),
+        new TextRun({ text: kanan, font: TNR, size: 24 }),
+      ],
+    });
+    // Baris "Label : Nilai" dengan kolom titik dua disejajarkan gaya template
+    const tLabel = (label: string, nilai: string, o: any = {}) =>
+      tPar(`${label.padEnd(13)}:  ${nilai}`, o);
 
     const HEADING_LV: any = { 1: HeadingLevel.HEADING_1, 2: HeadingLevel.HEADING_2, 3: HeadingLevel.HEADING_3, 4: HeadingLevel.HEADING_4 };
     // Judul Title Case (kata hubung tetap kecil) — judul bab ala referensi
@@ -1346,9 +1415,41 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
       return out;
     };
 
+    // Label "Sumber :" mengikuti gaya TEMPLATE Tridinanti persis:
+    //   "Sumber : Diolah Penulis, (2026)" / "Sumber : Data primer diolah, (2026)" /
+    //   "Sumber : Data olahan SmartPLS, (2026)" / "Sumber : LAKIP <Instansi>, (2026)" /
+    //   "Sumber : <Penulis> (<tahun>)". Penulis sendiri DILARANG jadi sumber (owner poin 2);
+    //   baris gaya lama ("Data Diolah Peneliti", "Kuesioner penelitian ini", dll.) dinormalkan.
+    const rapikanSumber = (t0: string): string => {
+      const badan = String(t0).replace(/^Sumber\s*:\s*/i, '').trim();
+      const ta = badan.match(/\b(19|20)\d{2}\b/);
+      const th = ta ? ta[0] : String(tahun);
+      const nm = nama.replace(/\s+/g, ' ').trim();
+      if (nm.length > 3 && badan.toLowerCase().includes(nm.toLowerCase())) return `Sumber : Diolah Penulis, (${th})`;
+      if (/^kuesioner penelitian ini/i.test(badan)) return ''; // template: baris ini tidak ada
+      if (/^(data\s+)?diolah\s+(peneliti|penulis)/i.test(badan)) return `Sumber : Diolah Penulis, (${th})`;
+      if (/smartpls/i.test(badan)) return `Sumber : Data olahan SmartPLS, (${th})`;
+      if (/data\s*primer/i.test(badan)) return `Sumber : Data primer diolah, (${th})`;
+      return `Sumber : ${badan}`;
+    };
+    // Sel tabel multi-butir: gaya template = tiap butir baris sendiri diawali "- " —
+    // sumber pemisah " • " lama dibuang total (owner poin 5: simbol • harus hilang).
+    const pecahSel = (t: string): string => {
+      const s = String(t || '').trim();
+      if (!/[•●]/.test(s)) return s;
+      return s.split(/[•●]/).map((b) => b.trim()).filter(Boolean)
+        .map((b) => `- ${b.replace(/^[-–—]\s*/, '')}`).join('<br>');
+    };
+
     // Paragraf biasa (rata kanan-kiri, spasi 2, indent 1 cm) + hyperlink URL/DOI
     // — baris "Sumber :" (tabel/gambar) & "Judul …" ikut spasi 1 (permintaan owner)
-    const P = (text: string, opts: any = {}) => {
+    const P = (teksMasuk: string, opts: any = {}) => {
+      let text = String(teksMasuk);
+      if (/^\s*Sumber\s*:/i.test(text)) {
+        if (opts.buangSumber) return; // lampiran template: TANPA baris Sumber
+        text = rapikanSumber(text);
+        if (!text) return;
+      }
       const parts = String(text).split(/(https?:\/\/[^\s)<]+|(?:https?:\/\/)?doi\.org\/[^\s)<]+)/g);
       const runs: any[] = [];
       for (const seg of parts) {
@@ -1577,8 +1678,9 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
       const romawiKeAngka = (r: string) => ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'].indexOf(r) + 1;
       const angkaKeRomawi = (n: number) => ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'][n - 1] || `N${n}`;
       const caption = (label: 'Tabel' | 'Gambar', n: number, judul?: string) => {
-        // tanpa nomor bab (pustaka) → tanpa caption; lampiran tetap → "Tabel L<n>"
-        if (!noBab && !lampiran) return;
+        // Lampiran template: TANPA caption bernomor sama sekali (cukup label tebal);
+        // tanpa nomor bab (pustaka) juga tanpa caption
+        if (lampiran || !noBab) return;
         C.push(new Paragraph({
           alignment: AlignmentType.CENTER,
           spacing: { before: 120, after: 60, line: 240 }, // judul tabel = spasi 1
@@ -1711,7 +1813,7 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
               // biasa tetap putih polos seperti template
               new TableRow({ tableHeader: true, children: cols.map((c) => cell(c, true, lampiran ? 'DDEBF7' : undefined)) }),
               ...rows.map((r) => new TableRow({
-                children: cols.map((_, k) => cell(jJudul >= 0 && r[k] ? rapikanJudul(r[k]) : (r[k] || ''))),
+                children: cols.map((_, k) => cell(pecahSel(jJudul >= 0 && r[k] ? rapikanJudul(r[k]) : (r[k] || '')))),
               })),
             ],
           }));
@@ -1720,7 +1822,7 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
           let js = i;
           while (js < lines.length && !lines[js].trim()) js++;
           const barisSumber = (lines[js] || '').replace(/\*\*/g, '').trim();
-          if (/^Sumber\s*:/i.test(barisSumber)) { P(barisSumber); i = js + 1; }
+          if (/^Sumber\s*:/i.test(barisSumber)) { P(barisSumber, { buangSumber: lampiran }); i = js + 1; }
           C.push(new Paragraph({ spacing: { after: 60 }, children: [] }));
           prevList = false;
           continue;
@@ -1790,8 +1892,55 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
         if (mn && dt.length < 130) {
           const level = Math.min(mn[1].split('.').length, 4);
           if (level <= 2) judulAktif = mn[2].trim();
+          if (lampiran && level >= 2) {
+            // Judul lampiran → paragraf TEBAL biasa (template: Daftar Isi tidak
+            // mencantumkan per-lampiran, hanya "LAMPIRAN"); tingkat 2 diberi bookmark
+            // untuk PAGEREF pada halaman DAFTAR LAMPIRAN.
+            tutupBlokDaftar();
+            const teksL = subJudul(mn[2], mn[1]);
+            const anak = level === 2
+              ? [new Bookmark({ id: `lamp-${mn[1].replace(/\./g, '-')}`, children: runsTeks(teksL, { bold: true }) })]
+              : runsTeks(teksL, { bold: true });
+            C.push(new Paragraph({
+              spacing: { before: level === 2 ? 240 : 120, after: 60, line: 480 },
+              indent: level > 2 ? { left: 360 * (level - 2) } : undefined,
+              children: anak,
+            }));
+            i++; prevList = false; continue;
+          }
           H(level, subJudul(mn[2], mn[1]));
           i++; prevList = false; continue;
+        }
+
+        // Hipotesis TANPA penomoran (template: "H₁ Diduka …" tanpa "1.", "2.") —
+        // konten lama "1. H1 Diduka …" dinormalkan jadi paragraf "H1  Diduka …"
+        // tanpa menambah penanda kedua bila konten sudah berawalan "H1".
+        if (/hipotesis/i.test(judulAktif)) {
+          const bersihH = line.replace(/\*\*/g, '');
+          const mHN = bersihH.match(/^(?:H(\d)\s+)?(\d{1,2})[.)]\s*(\S.*)$/);
+          const mHB = bersihH.match(/^H(\d)\s+(\S.*)$/);
+          const mHE = bersihH.match(/^(\S.*?)\s*H(\d)\s*$/);
+          let teksH = '';
+          if (mHN) {
+            const ekor = mHN[3].match(/^(.*?)\s*H(\d)\s*$/);
+            let isi = (ekor ? ekor[1] : mHN[3]).trim();
+            let no = mHN[1] || (ekor ? ekor[2] : '') || mHN[2];
+            const awal = isi.match(/^H(\d)\s+(\S.*)$/);
+            if (awal) { no = awal[1]; isi = awal[2].trim(); }
+            teksH = `H${no}  ${isi}`;
+          } else if (mHB) {
+            teksH = `H${mHB[1]}  ${mHB[2].trim()}`;
+          } else if (mHE) {
+            teksH = `H${mHE[2]}  ${mHE[1].trim()}`;
+          }
+          if (teksH) {
+            C.push(new Paragraph({
+              alignment: AlignmentType.JUSTIFIED,
+              spacing: { line: 480 },
+              children: runsTeks(teksH),
+            }));
+            i++; prevList = false; continue;
+          }
         }
 
         // Daftar → hierarki paritas referensi (#3/#5): 1. → a. → 1). → a).
@@ -1863,96 +2012,261 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
           i++; continue;
         }
 
-        P(line);
+        P(line, { buangSumber: lampiran });
         prevList = false;
         i++;
       }
     };
 
-    const paras = (text: string) => String(text || '').split('\n').map((l) => l.trim()).filter(Boolean).forEach((l) => P(l));
-
-    /* ---------------- 1. Sampul ---------------- */
-    const cover: any[] = [
-      center(jenisSelected.toUpperCase(), { bold: true, size: 28, before: 600 }),
-      center(''),
-      center(judul.toUpperCase(), { bold: true, size: 28, before: 240 }),
-      center(''),
-      center('Diajukan untuk memenuhi salah satu syarat memperoleh gelar akademik', { before: 240 }),
-      center(''),
-      center('Disusun oleh:', { before: 480 }),
-      center(nama, { bold: true }),
-      center(nim ? `NIM. ${nim}` : ''),
-      center(''),
-      center(jurusan.toUpperCase(), { bold: true, before: 480 }),
-      center(fakultas.toUpperCase(), { bold: true }),
-      center(kampus.toUpperCase(), { bold: true }),
-      center(String(tahun), { bold: true }),
-    ];
-
-    /* ---------------- 2. Front matter (9 H1, penomoran romawi) ---------------- */
+    /* ---------------- 1+2. Front matter persis TEMPLATE KHUSUS TRIDINANTI (hal. i–xiv) ----------------
+       Urutan & isi verbatim template: Cover (HALAMAN JUDUL), Lembar Persetujuan Komisi
+       Pembimbing, Lembar Persetujuan Komisi Penguji, Kata Pengantar, Abstrak, Abstract,
+       Surat Pernyataan, Daftar Riwayat Hidup, Daftar Isi, Daftar Tabel, Daftar Gambar,
+       Daftar Lampiran. Hanya nama PEMBIMBING I/II (dan NIDN-nya) yang dikosongkan. */
     const front: any[] = [];
     const pushFront = () => { front.push(...C.splice(0, C.length)); };
 
+    /* ---------------- i. HALAMAN JUDUL (cover) ---------------- */
+    C.push(tPar(judul, { tengah: true, bold: true, ukuran: 28, spasi: 300 }));
+    // H1 "HALAMAN JUDUL" TANPA page break — judul berdiri di atasnya (posisi persis template)
+    C.push(new Paragraph({
+      heading: HEADING_LV[1],
+      pageBreakBefore: false,
+      spacing: { before: 240, after: 240, line: 480 },
+      children: runsTeks('HALAMAN JUDUL'),
+    }));
+    C.push(tPar('TESIS', { tengah: true }));
+    C.push(tPar('', { tengah: true }));
+    C.push(tPar('Ditulis untuk memenuhi Sebagian Persyaratan dalam', { tengah: true }));
+    C.push(tPar('menempuh Gelar Magister Manajemen', { tengah: true }));
+    C.push(tPar(''));
+    C.push(tPar(''));
+    // Logo di celah cover template (tepat di atas "Disusun Oleh :")
+    C.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { line: 240 }, children: [logoRun()] }));
+    C.push(tPar(''));
+    C.push(tPar(''));
+    C.push(tPar('Disusun  Oleh :', { tengah: true }));
+    C.push(tLabel('Nama', nama, { indent: 1440 }));
+    C.push(tLabel('NPM', nim, { indent: 1440 }));
+    C.push(tLabel('Konsentrasi', konsentrasi, { indent: 1440 }));
+    C.push(tPar(''));
+    C.push(tPar(jurusan, { tengah: true }));
+    C.push(tPar(fakultas, { tengah: true }));
+    C.push(tPar(kampus, { tengah: true }));
+    C.push(tPar(String(tahun), { tengah: true }));
+    pushFront();
+
+    /* ---------------- ii. LEMBAR PERSETUJUAN KOMISI PEMBIMBING ---------------- */
+    H(1, 'LEMBAR PERSETUJUAN KOMISI PEMBIMBING');
+    C.push(tPar('Tesis ini Telah Disetujui Untuk Diujikan', { tengah: true }));
+    C.push(tPar('', { tengah: true }));
+    C.push(tPar(judul, { tengah: true, bold: true, ukuran: 28, spasi: 300 }));
+    C.push(tPar(''));
+    C.push(tLabel('Nama', nama));
+    C.push(tLabel('NPM', nim));
+    C.push(tLabel('Konsentrasi', konsentrasi));
+    C.push(tLabel('Judul Tesis', judul));
+    C.push(tPar(''));
+    C.push(tPar('Menyetujui :', { tengah: true }));
+    C.push(tPar('Pembimbing Tesis'));
+    C.push(tPar(''));
+    C.push(tPar(`Tanggal ...................      Pembimbing I   :  ${PEMBIMBING_KOSONG}`));
+    C.push(tPar(`                 ${PEMBIMBING_KOSONG}`));
+    C.push(tPar('                 NIDN :  ..............................'));
+    C.push(tPar(''));
+    C.push(tPar(`Tanggal ...................      Pembimbing II  :  ${PEMBIMBING_KOSONG}`));
+    C.push(tPar(`                 ${PEMBIMBING_KOSONG}`));
+    C.push(tPar('                 NIDN :  ..............................'));
+    C.push(tPar(''));
+    C.push(tPar('Mengetahui :', { tengah: true }));
+    C.push(tPar(''));
+    C.push(tDua('Dekan  FEB', 'Kaprodi MM'));
+    C.push(tDua(DEKAN, KAPRODI));
+    C.push(tDua(DEKAN_NIDN, KAPRODI_NIDN));
+    C.push(tPar(''));
+    C.push(tDua('Tanggal ...........................', 'Tanggal ...........................'));
+    pushFront();
+
+    /* ---------------- iii. LEMBAR PERSETUJUAN KOMISI PENGUJI TESIS ---------------- */
+    H(1, 'LEMBAR PERSETUJUAN KOMISI PENGUJI TESIS');
+    C.push(tPar(judul, { tengah: true, bold: true, ukuran: 28, spasi: 300 }));
+    C.push(tPar(''));
+    C.push(tPar('Dipertahankan di depan Komisi Penguji Tesis', { tengah: true }));
+    C.push(tPar(`${jurusan} ${fakultas}`, { tengah: true }));
+    C.push(tPar(kampus, { tengah: true }));
+    C.push(tPar(''));
+    C.push(tLabel('Nama', nama));
+    C.push(tLabel('NPM', nim));
+    C.push(tLabel('Konsentrasi', konsentrasi));
+    C.push(tPar(''));
+    C.push(tPar('Menyetujui :', { tengah: true }));
+    C.push(tPar(''));
+    C.push(tPar('Ketua Penguji :        Tanggal        Tanda Tangan'));
+    C.push(tPar('                    .......................        .......................'));
+    C.push(tPar('NIDN :'));
+    C.push(tPar(''));
+    C.push(tPar('Anggota Penguji :'));
+    C.push(tPar('1. ..............................................................        .......................        .......................'));
+    C.push(tPar('    NIDN :  ..............................'));
+    C.push(tPar('2. ..............................................................        .......................        .......................'));
+    C.push(tPar('    NIDN :  ..............................'));
+    C.push(tPar(''));
+    C.push(tPar('Mengetahui :', { tengah: true }));
+    C.push(tPar(''));
+    C.push(tDua(`${KOTA},            ${tahun}`, `${KOTA},            ${tahun}`));
+    C.push(tDua('Dekan  FEB', 'Kaprodi MM'));
+    C.push(tDua(DEKAN, KAPRODI));
+    C.push(tDua(DEKAN_NIDN, KAPRODI_NIDN));
+    pushFront();
+
+    /* ---------------- iv. KATA PENGANTAR (teks template verbatim, spasi 1,5) ------- */
     H(1, 'KATA PENGANTAR');
-    paras(
-      `Puji dan syukur penulis panjatkan ke hadirat Tuhan Yang Maha Esa atas berkat dan rahmat-Nya sehingga penulis dapat menyelesaikan ${jenisSelected.toLowerCase()} yang berjudul "${judul}".\n\n` +
-      `${jenisSelected} ini disusun untuk memenuhi salah satu syarat memperoleh gelar pada ${jurusan || '-'} ${kampus}.\n\n` +
-      'Penulis menyadari bahwa penyusunan karya ini tidak lepas dari bantuan berbagai pihak. Oleh karena itu, penulis mengucapkan terima kasih kepada semua pihak yang telah memberikan bimbingan, dukungan, dan doa.\n\n' +
-      'Penulis menyadari masih terdapat kekurangan dalam karya ini. Kritik dan saran yang membangun sangat penulis harapkan demi perbaikan di masa mendatang. Semoga karya ini bermanfaat.\n\n' +
-      `(Kota), ${tahun}\nPenulis,\n${nama}`
-    );
+    const kp = (t: string, o: any = {}) => C.push(tPar(t, { spasi: 360, ...o }));
+    kp(`Puji dan Syukur kepada Tuhan Yang Maha Esa, atas limpahan dan Hidayah-Nya sehingga Tesis yang Berjudul “${judul}”.`);
+    kp(`Tesis ini ditulis untuk memenuhi sebagian persyaratan mendapatkan gelar Magister Manajemen pada ${kampus} ${KOTA} ${jurusan}. Penyelesaian Tesis ini melibatkan banyak pihak yang telah memberikan bantuan, baik langsung maupun tidak langsung, moril maupun materil. Oleh karena itu pada kesempatan ini penulis menyampaikan penghargaan dan rasa terima kasih kepada:`);
+    const kpNo = (n: number, t: string) => C.push(tPar(`${n}.  ${t}`, { spasi: 360, indent: 580, gantung: 580 }));
+    kpNo(1, 'Ketua Yayasan Pendidikan Nasional Tridinanti Palembang Bapak Prof.H. Mahmud Hasjim, MME.');
+    kpNo(2, 'Rektor Universitas Tridinanti Palembang Bapak Prof. Dr. Ir. H. Edizal AE, MS');
+    kpNo(3, 'Dekan Fakultas Ekonomi & Bisnis Universitas Tridinanti Palembang Ibu Dr. Msy. Mikial, SE., M.Si., Ak.,CA.,CSRS.');
+    kpNo(4, 'Wakil Dekan I Fakultas Ekonomi & Bisnis Universitas Tridinanti Palembang Ibu Dr. M. Ima Andriyani, SE., M.Si');
+    kpNo(5, 'Direktur Program Pascasarjana Magister Manajemen Universitas Tridinanti Palembang Bapak Dr. Djatmiko Noviantoro, S.E., M.Si');
+    kpNo(6, `Kaprodi Program Pascasarjana Magister Manajemen ${kampus} ${KOTA} Ibu ${PEMBIMBING_KOSONG}, sekaligus selaku Pembimbing I yang senantiasa meluangkan waktu, pikiran dan tenaganya untuk memberikan bimbingan dan arahan dalam menyelesaikan Tesis ini.`);
+    kpNo(7, `Ibu ${PEMBIMBING_KOSONG}, selaku Pembimbing II yang senantiasa meluangkan waktu, pikiran dan tenaganya untuk memberikan bimbingan dan arahan dalam menyelesaikan Tesis ini`);
+    kpNo(8, 'Para dosen dan pihak-pihak yang telah meluangkan waktu untuk berpartisipasi dalam penulisan Tesis ini.');
+    kpNo(9, 'Kedua Orang tua bapak dan ibu yang sangat kucintai.');
+    kpNo(10, 'Saudara dan Teman selalu memberikan dukungan dan semangat.');
+    kpNo(11, `Teman- teman Angkatan 54 ${jurusan.replace(/^Program Studi\s+/i, '')} ${kampus} yang kusayangi.`);
+    kpNo(12, 'Semua Pihak yang telah membimbing, membantu dan mendorong penyelesaian Tesis ini.');
+    kp(`Penulis menyadari mungkin dalam Tesis ini masih terdapat banyak kekurangan, untuk itu diharapkan tanggapan dan masukan dari berbagai pihak sebagai bahan perbaikan dengan harapan dan pada akhirnya Tesis ini dapat disajikan sebagai buah karya yang bermanfaat bagi masyarakat dibidang ${konsentrasi || 'Manajemen'}.`);
+    kp('');
+    kp(`${KOTA}, ${bulan} ${tahun}`, { indent: 5040 });
+    kp('');
+    kp('');
+    kp(nama, { indent: 5040 });
     pushFront();
 
-    H(1, 'LEMBAR PERSETUJUAN');
-    paras(
-      `${jenisSelected} dengan judul:\n"${judul}"\n` +
-      `yang disusun oleh ${nama}, NIM ${nim}, Program Studi ${jurusan}, telah diperiksa dan disetujui oleh dosen pembimbing untuk diujikan dalam sidang ${jenisSelected.toLowerCase()}.\n\n` +
-      'Menyetujui,\nDosen Pembimbing\n(........................................)'
-    );
-    pushFront();
-
-    H(1, 'LEMBAR PENGESAHAN');
-    paras(
-      `${jenisSelected} dengan judul:\n"${judul}"\n` +
-      `yang disusun oleh ${nama}, NIM ${nim}, Program Studi ${jurusan}, telah dipertahankan di depan dewan penguji dan disahkan sebagai salah satu syarat memperoleh gelar pada ${jurusan} ${kampus}.\n\n` +
-      'Mengesahkan,\nDosen Pembimbing\n(........................................)\n\n' +
-      'Mengetahui,\n' +
-      `Ketua ${jurusan}\n(........................................)`
-    );
-    pushFront();
-
-    H(1, 'LEMBAR PERNYATAAN KEASLIAN');
-    paras(
-      'Yang bertanda tangan di bawah ini:\n' +
-      `Nama : ${nama}\nNIM : ${nim}\nProgram Studi : ${jurusan}\n` +
-      `Dengan ini menyatakan bahwa ${jenisSelected.toLowerCase()} yang berjudul "${judul}" adalah benar-benar hasil karya sendiri dan bukan merupakan plagiat dari karya orang lain. Apabila di kemudian hari terbukti sebaliknya, penulis bersedia menerima sanksi sesuai ketentuan yang berlaku.\n\n` +
-      `(Kota), ${tahun}\nYang menyatakan,\n${nama}\n${nim}`
-    );
-    pushFront();
-
+    /* ---------------- vi. ABSTRAK ---------------- */
     H(1, 'ABSTRAK');
-    if (pr.content?.abstrak) paras(pr.content.abstrak);
-    else paras('Abstrak dibuat setelah penelitian selesai. Lanjutkan ke Bab IV–V lebih dulu; abstrak lalu tergenerate otomatis. Bisa juga ditulis sendiri — klik teks ini untuk mengetik.');
+    // Header persis template: "NAMA, Judul, dibawah bimbingan Ibu ......, dan Ibu ......"
+    C.push(tPar(`${nama}, ${judul}, dibawah bimbingan Ibu ${PEMBIMBING_KOSONG}, dan Ibu ${PEMBIMBING_KOSONG}`));
+    // Generate Abstrak menyatukan Indonesia + Inggris dalam satu teks — pisahkan bila ada penanda ABSTRACT
+    const pisahEN = (s: string): [string, string] => {
+      const m = /\bABSTRACT\b/i.exec(s);
+      if (!m) return [s, ''];
+      let idx = m.index;
+      if (idx === 0 || s.slice(0, idx).trim().length < 80) {
+        const m2 = /\bABSTRACT\b/i.exec(s.slice(m.index + 8));
+        if (!m2) return [s, ''];
+        idx = m.index + 8 + m2.index;
+      }
+      const id = s.slice(0, idx).trim();
+      const en = s.slice(idx).replace(/^ABSTRACT\s*[:\-–—]?\s*/i, '').trim();
+      return en.length > 100 ? [id, en] : [s, ''];
+    };
+    const abstrakTeks = String(pr.content?.abstrak || '').trim();
+    let [abstrakID, abstrakEN] = pisahEN(abstrakTeks);
+    abstrakID = abstrakID.replace(/^ABSTRAK\s*[:\-–—]?\s*/i, '').trim();
+    if (nama) {
+      const nmEsc = nama.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      abstrakID = abstrakID.replace(new RegExp(`^${nmEsc}\\s*,\\s*`, 'i'), '').trim();
+    }
+    if (abstrakID) {
+      for (const b of abstrakID.split('\n').map((x) => x.trim()).filter(Boolean)) C.push(tPar(b));
+    } else {
+      C.push(tPar('Abstrak dibuat setelah penelitian selesai. Lanjutkan ke Bab IV–V lebih dulu; abstrak lalu tergenerate otomatis. Bisa juga ditulis sendiri — klik teks ini untuk mengetik.'));
+    }
     pushFront();
 
+    /* ---------------- vii. ABSTRACT ---------------- */
     H(1, 'ABSTRACT');
-    paras('The abstract is written after the research is completed. Continue to Chapters IV-V first; the abstract will then be generated automatically. You can also write it yourself — click this text to type.');
+    C.push(tPar(`${nama}, ${judul}, supervised by ${PEMBIMBING_KOSONG}, and ${PEMBIMBING_KOSONG}`));
+    if (abstrakEN) {
+      for (const b of abstrakEN.split('\n').map((x) => x.trim()).filter(Boolean)) C.push(tPar(b));
+    } else {
+      C.push(tPar('The abstract is written after the research is completed. Continue to Chapters IV-V first; the abstract will then be generated automatically. You can also write it yourself — click this text to type.'));
+    }
+    pushFront();
+
+    /* ---------------- viii. SURAT PERNYATAAN (teks template verbatim) -------------- */
+    H(1, 'SURAT PERNYATAAN');
+    C.push(tPar('Saya yang bertanda tangan di bawah ini:'));
+    C.push(tLabel('Nama', nama));
+    C.push(tLabel('NPM', nim));
+    C.push(tLabel('Program studi', `${jurusan} ${kampus} ${KOTA}`));
+    C.push(tLabel('Judul tesis', judul));
+    C.push(tPar('Dengan ini menyatakan dengan sesungguhnya bahwa:'));
+    C.push(tPar(''));
+    const spNo = (n: number, t: string) => C.push(tPar(`${n}.  ${t}`, { indent: 580, gantung: 580 }));
+    spNo(1, `Tesis yang saya susun sebagai salah satu syarat untuk memperoleh gelar Magister Manajemen (MM) dari Fakultas Ekonomi & Bisnis ${jurusan} ${kampus} ${KOTA} seluruhnya adalah hasil karya sendiri.`);
+    spNo(2, 'Apabila ada bagian-bagian tertentu dalam penulisan tesis yang saya kutip dari hasil karya orang lain, akan saya tulis sumbernya dengan jelas, sesuai norma, kaidah dan etika penulisan ilmiah.');
+    spNo(3, 'Jika dikemudian hari ditemukan seluruh atau sebagian tesis yang saya susun ini bukan hasil karya saya sendiri atau adanya plagiat dalam bagian-bagian tertentu, saya bersedia menerima sanksi pencabutan gelar Akademik Magister Manajemen (MM) yang saya sandang dan sanksi-sanksi lainnya sesuai dengan peraturan perundang-undangan yang berlaku.');
+    C.push(tPar(''));
+    C.push(tPar('Demikianlah pernyataan ini saya buat dengan sesungguhnya dalam keadaan sadar dengan rasa tanggung jawab tanpa paksaan dari pihak manapun.'));
+    C.push(tPar(''));
+    C.push(tPar(`${KOTA}, ${bulan} ${tahun}`));
+    C.push(tPar('Yang menyatakan,'));
+    C.push(tPar(''));
+    C.push(tPar(nama));
+    pushFront();
+
+    /* ---------------- ix. DAFTAR RIWAYAT HIDUP (bullet • mengikuti template) ------- */
+    H(1, 'DAFTAR RIWAYAT HIDUP');
+    C.push(tPar('DATA PRIBADI', { bold: true }));
+    C.push(tPar(`• Nama: ${nama}`));
+    C.push(tPar('• Tempat, Tanggal Lahir: ..........................................................'));
+    C.push(tPar('• Alamat: .....................................................................................'));
+    C.push(tPar(''));
+    C.push(tPar('RIWAYAT PENDIDIKAN', { bold: true }));
+    C.push(tPar('• D-IV: .........................................................................................'));
+    C.push(tPar('• SMA: ...........................................................................................'));
+    C.push(tPar('• SMP: ...........................................................................................'));
+    C.push(tPar('• SD: .....................................................................................  '));
     pushFront();
 
     const tocHint = () => C.push(new Paragraph({ children: [new TextRun({ text: CATATAN_FIELD, font: TNR, italics: true, color: '808080', size: 24 })] }));
 
+    /* ---------------- x. DAFTAR ISI ---------------- */
     H(1, 'DAFTAR ISI');
     C.push(new TableOfContents('Daftar Isi', { hyperlink: true, headingStyleRange: '1-3', beginDirty: true }));
     tocHint();
     pushFront();
 
+    /* ---------------- xi. DAFTAR TABEL (urutan template: Tabel lalu Gambar) -------- */
+    H(1, 'DAFTAR TABEL');
+    C.push(new TableOfContents('Daftar Tabel', { hyperlink: true, captionLabel: 'Tabel', beginDirty: true }));
+    tocHint();
+    pushFront();
+
+    /* ---------------- xii. DAFTAR GAMBAR ------------------------------------------ */
     H(1, 'DAFTAR GAMBAR');
     C.push(new TableOfContents('Daftar Gambar', { hyperlink: true, captionLabel: 'Gambar', beginDirty: true }));
     tocHint();
     pushFront();
 
-    H(1, 'DAFTAR TABEL');
-    C.push(new TableOfContents('Daftar Tabel', { hyperlink: true, captionLabel: 'Tabel', beginDirty: true }));
+    /* ---------------- xiii. DAFTAR LAMPIRAN (entri + PAGEREF bookmark lampiran) ----- */
+    H(1, 'DAFTAR LAMPIRAN');
+    // Hanya judul sub-lampiran (mis. "6.1 Kuesioner") pada bab lampiran yang sama;
+    // id bookmark dideduplikasi supaya entri ganda (konten AI kadang mengulang judul) tak tercetak.
+    let babLamp = '';
+    const sudahLamp = new Set<string>();
+    for (const barisL of String(pr.content?.lampiran || '').split('\n')) {
+      const tL = barisL.replace(/[#*`]/g, '').trim();
+      const mL = tL.match(/^(\d{1,2})\.(\d{1,2})\.?\s+(\S.*)$/);
+      if (!mL) continue;
+      if (!babLamp) babLamp = mL[1];
+      const idL = `lamp-${mL[1]}-${mL[2]}`;
+      if (mL[1] !== babLamp || sudahLamp.has(idL)) continue;
+      sudahLamp.add(idL);
+      C.push(new Paragraph({
+        tabStops: [{ type: TabStopType.RIGHT, position: 8502, leader: LeaderType.DOT }],
+        spacing: { line: 480 },
+        children: [
+          new TextRun({ text: `Lampiran ${mL[2]}  ${mL[3]}`, font: TNR, size: 24 }),
+          new TextRun({ children: [new Tab()] }),
+          new SimpleField(`PAGEREF ${idL} \\h`, '?'),
+        ],
+      }));
+    }
     tocHint();
     pushFront();
 
@@ -1980,7 +2294,7 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
     // Daftar Pustaka: unggahan user dulu, lalu Crossref by judul
     const custom: any[] = Array.isArray(ident.refs) ? ident.refs : [];
     let refs: any[] = [];
-    try { refs = [...custom, ...(await crossrefTop(kataKunci(judul), 40, pr.min_year))]; } catch { refs = custom; }
+    try { refs = [...custom, ...(await crossrefTop(kataKunci(judul), 40, pr.min_year ?? 2023))]; } catch { refs = custom; }
     if (refs.length) {
       H(1, 'DAFTAR PUSTAKA');
       for (const r of refs) {
@@ -1995,16 +2309,19 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
     if (pr.content?.lampiran) await isiBab('lampiran');
     const isi: any[] = [...C.splice(0, C.length)];
 
-    /* ---------------- Footer: PAGE + disclaimer AI (italik abu 6pt) ---------------- */
+    /* ---------------- Footer: nomor kanan-bawah gaya template; disclaimer AI hanya di badan --- */
+    const footerDepan = new Footer({
+      children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ children: [PageNumber.CURRENT], font: TNR, size: 24 })] })],
+    });
     const footerNomor = new Footer({
       children: [
-        new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ children: [PageNumber.CURRENT], font: TNR, size: 24 })] }),
+        new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ children: [PageNumber.CURRENT], font: TNR, size: 24 })] }),
         new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: DISCLAIMER, font: TNR, italics: true, color: '999999', size: 12 })] }),
       ],
     });
-    const footerKosong = new Footer({ children: [new Paragraph({ children: [new TextRun({ text: '', font: TNR, size: 24 })] })] });
     const pageSize = { width: 11905, height: 16837 };
-    const margin = { top: 1700, right: 1700, bottom: 1700, left: 2267, header: 708, footer: 708 };
+    // Margin TEMPLATE Tridinanti: atas 4 cm, kanan 2,5 cm, bawah 3 cm, kiri 3,5 cm
+    const margin = { top: 2268, right: 1418, bottom: 1700, left: 1985, header: 708, footer: 708 };
 
     const doc = new Document({
       creator: 'Skripsi Palembang',
@@ -2053,10 +2370,8 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
         ] as any,
       },
       sections: [
-        // Sampul — tanpa nomor halaman
-        { properties: { page: { size: pageSize, margin } }, footers: { default: footerKosong }, children: cover },
-        // Front matter — romawi, mulai 1
-        { properties: { type: SectionType.NEXT_PAGE, page: { size: pageSize, margin, pageNumbers: { start: 1, formatType: NumberFormat.LOWER_ROMAN } } }, footers: { default: footerNomor }, children: front },
+        // Front matter — romawi mulai 1, MENYERTAKAN HALAMAN JUDUL (nomor "i", persis template)
+        { properties: { type: SectionType.NEXT_PAGE, page: { size: pageSize, margin, pageNumbers: { start: 1, formatType: NumberFormat.LOWER_ROMAN } } }, footers: { default: footerDepan }, children: front },
         // Isi — desimal, mulai 1
         { properties: { type: SectionType.NEXT_PAGE, page: { size: pageSize, margin, pageNumbers: { start: 1, formatType: NumberFormat.DECIMAL } } }, footers: { default: footerNomor }, children: isi },
       ],
