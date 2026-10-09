@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { useRouter } from 'next/navigation';
@@ -9,7 +9,15 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(false);
+  const [banner, setBanner] = useState(false);
   const router = useRouter();
+
+  // Notice "cek email verifikasi" saat datang dari halaman daftar (?daftar=1)
+  useEffect(() => {
+    try {
+      if (new URLSearchParams(window.location.search).get('daftar')) setBanner(true);
+    } catch { /* abaikan */ }
+  }, []);
 
   async function onLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -26,6 +34,12 @@ export default function LoginPage() {
       <form onSubmit={onLogin} className="w-full max-w-md bg-bg-surface border border-border-subtle rounded-xl p-6 space-y-4">
         <h1 className="text-xl font-bold text-text-primary">Selamat datang kembali</h1>
         <p className="text-sm text-text-secondary">Masuk untuk melanjutkan skripsimu.</p>
+        {banner && (
+          <div className="rounded-lg border border-brand-primary/30 bg-brand-primary/10 px-3 py-2 text-sm text-text-primary">
+            Pendaftaran berhasil! Cek email kamu (inbox atau folder <strong>spam</strong>) untuk link verifikasi
+            sebelum bisa masuk.
+          </div>
+        )}
         <div>
           <label htmlFor="login-email" className="text-sm font-semibold text-text-primary">Email</label>
           <input id="login-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="kamu@email.com" className="mt-1 w-full bg-bg-base border border-border-strong rounded-lg p-3 text-sm text-text-primary" />

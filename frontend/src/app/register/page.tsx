@@ -11,6 +11,7 @@ export default function RegisterPage() {
   const [password, setPassword] = useState('');
   const [ref, setRef] = useState('');
   const [err, setErr] = useState('');
+  const [sukses, setSukses] = useState('');
   const [loading, setLoading] = useState(false);
   const router = useRouter();
 
@@ -25,13 +26,46 @@ export default function RegisterPage() {
     e.preventDefault();
     setErr('');
     setLoading(true);
-    const { error } = await supabase.auth.signUp({ email, password, options: { data: { full_name: name } } });
+    const { data, error } = await supabase.auth.signUp({ email, password, options: { data: { full_name: name } } });
     if (error) { setLoading(false); return setErr(error.message); }
     if (ref.trim()) {
       try { await apiPost('/api/affiliate/attribute', { code: ref.trim() }); } catch { /* kode salah, lanjut */ }
     }
     setLoading(false);
-    router.push('/dashboard');
+    if (data.session) {
+      // Konfirmasi email dinonaktifkan di proyek Supabase → sesi langsung ada.
+      router.push('/dashboard');
+    } else {
+      // Konfirmasi email aktif: tunjukkan notice dulu, baru pindah ke halaman Masuk.
+      setSukses(data.user?.email || email);
+    }
+  }
+
+  // Auto-redirect ke halaman Masuk setelah notice verifikasi dibaca (5 detik).
+  useEffect(() => {
+    if (!sukses) return;
+    const t = setTimeout(() => router.replace('/login?daftar=1'), 5000);
+    return () => clearTimeout(t);
+  }, [sukses, router]);
+
+  // Notice verifikasi email (proyek Supabase dengan konfirmasi aktif)
+  if (sukses) {
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-bg-base p-4">
+        <div className="w-full max-w-md bg-bg-surface border border-border-subtle rounded-xl p-6 space-y-4 text-center">
+          <h1 className="text-xl font-bold text-text-primary">Pendaftaran berhasil 🎉</h1>
+          <p className="text-sm text-text-secondary">
+            Kami telah mengirim link verifikasi ke{' '}
+            <span className="font-semibold text-text-primary">{sukses}</span>. Buka inbox (atau folder spam) lalu
+            klik linknya untuk mengaktifkan akun.
+          </p>
+          <p className="text-xs text-text-muted">Halaman ini otomatis pindah ke halaman Masuk dalam beberapa detik.</p>
+          <Link href="/login?daftar=1" className="inline-block w-full bg-brand-primary text-white py-3 rounded-lg text-sm font-bold">
+            Masuk sekarang
+          </Link>
+        </div>
+      </main>
+    );
   }
 
   return (

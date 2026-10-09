@@ -1,7 +1,8 @@
 'use client';
 import Link from "next/link";
 import { ReactNode, useEffect, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { supabase } from "@/lib/supabase";
 import UserChip from "@/components/UserChip";
 import ThemeToggle from "@/components/ThemeToggle";
 import CreditBadge from "@/components/CreditBadge";
@@ -14,6 +15,27 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const flags = useFitur();
   const [isAdmin, setIsAdmin] = useState(false);
+  const [sesiDicek, setSesiDicek] = useState(true);
+  const router = useRouter();
+
+  // Guard: semua rute /dashboard/* wajib login. Tanpa sesi, dashboard hanya
+  // kerangkanya yang tampil (data 401) — celah yang sama ikut terbawa dari
+  // referensi; di clone ini diperbaiki sesuai prinsip "jangan tiru bug referensi".
+  // Sesi disimpan di localStorage, jadi pemeriksaan dilakukan di klien.
+  useEffect(() => {
+    let batal = false;
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (batal) return;
+        if (data.session) setSesiDicek(false);
+        else router.replace('/login');
+      })
+      .catch(() => {
+        if (!batal) router.replace('/login');
+      });
+    return () => { batal = true; };
+  }, [router]);
 
   // Sembunyikan menu yang dimatikan admin (tab Fitur di Dashboard Admin):
   // setiap menu punya data-fitur="<slug>" → flags[slug] === false → class 'hidden'.
@@ -63,6 +85,16 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
     mq.addEventListener('change', onMq);
     return () => mq.removeEventListener('change', onMq);
   }, []);
+
+  // Saat pemeriksaan sesi berlangsung, tampilkan peneduh dulu agar dashboard
+  // tidak sempat "berkedip" ke pengunjung yang belum login.
+  if (sesiDicek) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-bg-base">
+        <span className="text-sm text-text-secondary">Memeriksa sesi…</span>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen bg-bg-base text-text-primary overflow-hidden font-sans flex-col lg:flex-row">
