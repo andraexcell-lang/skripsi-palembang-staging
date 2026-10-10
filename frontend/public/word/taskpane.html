@@ -18,6 +18,10 @@
   button.mini { width: auto; padding: 3px 10px; font-size: 11px; margin: 0; }
   button.linkbtn { width: auto; padding: 3px 5px; font-size: 11px; margin: 0; background: transparent; border: none; color: #8A93A6; }
   button.link { background: none; border: none; color: #0066FF; width: auto; padding: 2px 0; font-size: 12px; text-align: left; }
+  .st { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 8px; font-weight: bold; margin-left: 4px; vertical-align: middle; }
+  .st-kosong { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+  .st-ada { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+  .st-belum { background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; }
   #msg { white-space: pre-wrap; font-size: 12px; color: #b91c1c; margin: 6px 0; }
   #bal { font-weight: bold; color: #0066FF; }
   .row2 { display: flex; gap: 6px; }
@@ -67,6 +71,11 @@
     <button id="create">Buat proyek</button>
   </div>
   <hr>
+  <div class="row2">
+    <button id="scan" class="secondary">Pindai Dokumen</button>
+    <button id="gen-kosong" style="display:none">Isi Sub-bab Kosong</button>
+  </div>
+  <div id="scan-info" class="muted">Pindai untuk melihat sub-bab mana yang masih kosong di dokumen.</div>
   <div id="outline"></div>
   <hr>
   <h3>Sub-bab lain</h3>
@@ -81,6 +90,9 @@
     <button id="pg-rom" class="secondary">Romawi i, ii, iii</button>
   </div>
   <p class="muted">Dipasang di bagian tempat kursor berada.</p>
+  <hr>
+  <button id="dafpus" class="secondary">Tulis Ulang Daftar Pustaka</button>
+  <p class="muted">Menyusun ulang isi DAFTAR PUSTAKA dari referensi proyek — gaya sama dengan ekspor DOCX (Times New Roman, spasi 1, hanging indent, tautan DOI). Bila judulnya belum ada di dokumen, disisipkan di posisi kursor.</p>
   <hr>
   <h3>Parafrase teks terpilih</h3>
   <button id="par" class="secondary">Parafrase Seleksi &amp; Ganti</button>
@@ -209,6 +221,95 @@
   function setOverrides(o) {
     try { localStorage.setItem(structKey(), JSON.stringify(o)); } catch (e) {}
   }
+  let SCAN = null; // hasil pindai terakhir: { key: 'kosong' | 'ada' | 'belum' }
+  const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  function cocokJudul(t, label) {
+    const raw = String(t || '');
+    const tt = norm(raw), ll = norm(label);
+    if (!ll || !tt || tt.length > 120) return false;
+    if (/\.{2,}/.test(raw) || /\t/.test(raw)) return false; // baris Daftar Isi (TOC), bukan judul
+    if (tt === ll || tt === ll + ':') return true;
+    // "1.1 Latar Belakang Masalah" / "(2) Latar Belakang" terhadap label polos
+    const pre = tt.slice(0, tt.length - ll.length).trim();
+    return tt.endsWith(ll) && pre.length > 0 && /^[\d.()\s-]+$/.test(pre);
+  }
+  function miripHeading(t) {
+    const n = norm(t);
+    return /^bab\s+[ivx0-9]+/.test(n) || /^\d+(?:\.\d+)+\s/.test(n) ||
+      /^(daftar\s|lampiran\b|kata pengantar|lembar )/.test(n);
+  }
+  function badge(k) {
+    if (!SCAN || !SCAN[k]) return '';
+    const s = SCAN[k];
+    const t = s === 'kosong' ? 'KOSONG' : s === 'ada' ? 'terisi' : 'belum ada';
+    return '<span class="st st-' + s + '">' + t + '</span>';
+  }
+  function daftarBaris() {
+    if (!OUTLINE) return [];
+    const ov = getOverrides();
+    const ganti = ov.ganti || {}, hapus = ov.hapus || [], tambah = ov.tambah || {};
+    const out = [];
+    for (const b of BABS) {
+      const base = (OUTLINE[b] ? OUTLINE[b].subs : []).filter((s) => !hapus.includes(b + '|' + s))
+        .map((s) => ({ key: b + '|' + s, label: ganti[b + '|' + s] || s }));
+      const extra = (tambah[b] || []).map((s, i) => ({ key: b + '|+|' + i + '|' + s, label: s, custom: true }));
+      out.push({ bab: b, items: base.concat(extra) });
+    }
+    return out;
+  }
+  async function pindaiDokumen() {
+    if (!OUTLINE) { try { await renderOutline(); } catch (e) {} }
+    if (!OUTLINE) return msg2('Gagal memuat outline proyek.');
+    msg2('Memindai dokumen...');
+    try {
+      const rows = [];
+      for (const g of daftarBaris()) for (const r of g.items) rows.push({ key: r.key, label: r.label });
+      const hasil = await Word.run(async (ctx) => {
+        const paras = ctx.document.body.paragraphs;
+        paras.load('items');
+        await ctx.sync();
+        paras.items.forEach((p) => p.load('text'));
+        await ctx.sync();
+        const out = {};
+        for (const r of rows) {
+          let idx = -1;
+          // kemunculan terakhir: melewati baris Daftar Isi di awal dokumen
+          for (let i = paras.items.length - 1; i >= 0; i--) {
+            if (cocokJudul(paras.items[i].text, r.label)) { idx = i; break; }
+          }
+          if (idx < 0) { out[r.key] = 'belum'; continue; }
+          let j = idx + 1;
+          while (j < paras.items.length && !String(paras.items[j].text || '').trim()) j++;
+          if (j >= paras.items.length || miripHeading(paras.items[j].text)) out[r.key] = 'kosong';
+          else out[r.key] = String(paras.items[j].text || '').trim().length >= 40 ? 'ada' : 'kosong';
+        }
+        return out;
+      });
+      SCAN = hasil;
+      const n = { kosong: 0, ada: 0, belum: 0 };
+      rows.forEach((r) => { n[SCAN[r.key]] = (n[SCAN[r.key]] || 0) + 1; });
+      $('scan-info').textContent = n.kosong + ' kosong · ' + n.ada + ' terisi · ' + n.belum +
+        ' belum ada (dari ' + rows.length + ' sub-bab). Pindai ulang setelah dokumen diubah.';
+      $('gen-kosong').style.display = n.kosong ? '' : 'none';
+      await renderOutline();
+      msg2(n.kosong ? n.kosong + ' sub-bab kosong — klik "Isi Sub-bab Kosong" untuk mengisi semuanya.' : 'Tidak ada sub-bab kosong.');
+    } catch (e) { msg2('Gagal memindai: ' + e.message); }
+  }
+  $('scan').onclick = pindaiDokumen;
+  $('gen-kosong').onclick = async () => {
+    const target = [];
+    for (const g of daftarBaris()) for (const r of g.items) if (SCAN && SCAN[r.key] === 'kosong') target.push({ bab: g.bab, sub: r.label });
+    if (!target.length) return msg2('Tidak ada sub-bab kosong.');
+    if (!window.confirm('Isi ' + target.length + ' sub-bab kosong sekarang? ± ' + (target.length * 10) +
+      ' kredit. Jangan sentuh dokumen sampai selesai.')) return;
+    $('gen-kosong').disabled = true;
+    try {
+      for (const t of target) await genSub(t.bab, t.sub, null);
+    } finally {
+      $('gen-kosong').disabled = false;
+      await pindaiDokumen();
+    }
+  };
   async function renderOutline() {
     const box = $('outline');
     const pr = projects.find((x) => x.id === $('proj').value);
@@ -220,30 +321,25 @@
         OUTLINE = o.outline;
       } catch (e) { box.innerHTML = '<p class="muted">Gagal memuat outline.</p>'; return; }
     }
-    const ov = getOverrides();
-    const ganti = ov.ganti || {}, hapus = ov.hapus || [], tambah = ov.tambah || {};
-    box.innerHTML = BABS.map((b) => {
-      const base = (OUTLINE[b] ? OUTLINE[b].subs : []).filter((s) => !hapus.includes(b + '|' + s))
-        .map((s) => ({ key: b + '|' + s, label: ganti[b + '|' + s] || s }));
-      const extra = (tambah[b] || []).map((s, i) => ({ key: b + '|+|' + i + '|' + s, label: s, custom: true }));
-      const rows = base.concat(extra);
-      const babTitle = OUTLINE[b] ? OUTLINE[b].bab : b;
-      return '<div class="bab">' + babTitle + ' <button class="mini linkbtn" data-act="heading" data-bab="' + b + '">\u25B6 Judul bab</button></div>' +
-        rows.map((r) =>
-          '<div class="sub"><span>' + r.label.replace(/</g, '&lt;') + '</span>' +
-          '<button class="mini linkbtn" data-act="ren" data-bab="' + b + '" data-key="' + r.key.replace(/"/g, '') + '">\u270E</button>' +
-          '<button class="mini linkbtn" data-act="del" data-bab="' + b + '" data-key="' + r.key.replace(/"/g, '') + '">\uD83D\uDDD1</button>' +
-          '<button class="mini" data-act="gen" data-bab="' + b + '" data-sub="' + r.label.replace(/"/g, '') + '">Generate</button></div>'
+    box.innerHTML = daftarBaris().map((g) => {
+      const babTitle = OUTLINE[g.bab] ? OUTLINE[g.bab].bab : g.bab;
+      return '<div class="bab">' + babTitle + ' <button class="mini linkbtn" data-act="heading" data-bab="' + g.bab + '">\u25B6 Judul bab</button></div>' +
+        g.items.map((r) =>
+          '<div class="sub"><span>' + r.label.replace(/</g, '&lt;') + badge(r.key) + '</span>' +
+          '<button class="mini linkbtn" data-act="ren" data-bab="' + g.bab + '" data-key="' + r.key.replace(/"/g, '') + '" data-label="' + r.label.replace(/"/g, '') + '">\u270E</button>' +
+          '<button class="mini linkbtn" data-act="del" data-bab="' + g.bab + '" data-key="' + r.key.replace(/"/g, '') + '">\uD83D\uDDD1</button>' +
+          '<button class="mini" data-act="gen" data-bab="' + g.bab + '" data-sub="' + r.label.replace(/"/g, '') + '">Generate</button></div>'
         ).join('') +
-        '<button class="link" data-act="add" data-bab="' + b + '">+ Tambah sub-bab di ' + (OUTLINE[b] ? OUTLINE[b].bab : b) + '</button>';
+        '<button class="link" data-act="add" data-bab="' + g.bab + '">+ Tambah sub-bab di ' + babTitle + '</button>';
     }).join('');
     box.querySelectorAll('button[data-act]').forEach((btn) => {
       const act = btn.getAttribute('data-act'), b = btn.getAttribute('data-bab'), kk = btn.getAttribute('data-key');
       if (act === 'gen') btn.onclick = () => genSub(b, btn.getAttribute('data-sub'), btn);
       else if (act === 'heading') btn.onclick = async () => {
         try {
+          const judul = OUTLINE[b] ? OUTLINE[b].bab : b;
           await Word.run(async (ctx) => {
-            const h = ctx.document.body.insertParagraph(babTitle, Word.InsertLocation.end);
+            const h = ctx.document.getSelection().insertParagraph(judul, Word.InsertLocation.before);
             h.font.bold = true; h.font.size = 14;
             await ctx.sync();
           });
@@ -255,7 +351,7 @@
         setOverrides(o2); renderOutline();
       };
       else if (act === 'ren') btn.onclick = () => {
-        const cur = btn.parentElement.querySelector('span').innerText;
+        const cur = btn.getAttribute('data-label') || btn.parentElement.querySelector('span').innerText;
         const nv = window.prompt('Ganti nama sub-bab:', cur);
         if (nv && nv.trim() && nv.trim() !== cur) {
           const o2 = getOverrides();
@@ -274,12 +370,6 @@
     });
   }
   $('proj').onchange = renderOutline;
-  async function insertEnd(text) {
-    await Word.run(async (ctx) => {
-      ctx.document.body.insertParagraph(text.slice(0, 15000), Word.InsertLocation.end);
-      await ctx.sync();
-    });
-  }
   async function genSub(bab, sub, btn) {
     const pid = $('proj').value;
     if (!pid) return msg2('Pilih proyek dulu.');
@@ -327,11 +417,30 @@
         }
       }
       await Word.run(async (ctx) => {
-        const h = ctx.document.body.insertParagraph(sub, Word.InsertLocation.end);
-        h.font.bold = true; h.font.size = 13;
-        ctx.document.body.insertParagraph(full.slice(0, 15000), Word.InsertLocation.end);
+        const paras = ctx.document.body.paragraphs;
+        paras.load('items');
+        await ctx.sync();
+        paras.items.forEach((p) => p.load('text'));
+        await ctx.sync();
+        let idx = -1;
+        for (let i = paras.items.length - 1; i >= 0; i--) {
+          if (cocokJudul(paras.items[i].text, sub)) { idx = i; break; }
+        }
+        const isi = full.slice(0, 15000);
+        if (idx >= 0) {
+          // Judul sub-bab sudah ada di dokumen → isi murni tepat SETELAH judulnya
+          paras.items[idx].insertParagraph(isi, Word.InsertLocation.after);
+        } else {
+          // Belum ada → sisip di POSISI KURSOR: judul dulu lalu isi
+          const h = ctx.document.getSelection().insertParagraph(sub, Word.InsertLocation.before);
+          h.font.bold = true; h.font.size = 13;
+          h.insertParagraph(isi, Word.InsertLocation.after);
+        }
         await ctx.sync();
       });
+      SCAN = null;
+      $('gen-kosong').style.display = 'none';
+      $('scan-info').textContent = 'Dokumen berubah — pindai ulang untuk memperbarui status sub-bab.';
       msg2(sub + ' selesai (' + nwords + ' kata).');
       if (btn) btn.innerText = 'Ulangi';
       refresh();
@@ -352,20 +461,26 @@
       const fm = await call('/api/projects/' + pr.id + '/front-matter', {});
       const J = fm.judul || '', N = fm.nama || '', NIM = fm.nim || '';
       const KJ = [fm.kampus, fm.jurusan, fm.fakultas].filter(Boolean).join(' — ');
+      const TOC = '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r></w:p><w:p><w:r><w:instrText xml:space="preserve"> TOC \\o "1-3" \\h \\z \\u </w:instrText></w:r></w:p><w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>';
+      const TOCT = TOC.replace('TOC \\o', 'TOC \\c "Table" \\o');
       await Word.run(async (ctx) => {
         const body = ctx.document.body;
+        // Front-matter disusun MULAI DARI AWAL dokumen (rantai anchor) — bukan di akhir
+        let anchor = null;
         function para(text, opt) {
-          const pa = body.insertParagraph(text, Word.InsertLocation.end);
           opt = opt || {};
-          pa.alignment = opt.center ? Word.Alignment.centered : Word.Alignment.justified;
-          pa.font.name = 'Times New Roman';
-          pa.font.size = opt.size || 12;
-          pa.font.bold = !!opt.bold;
-          return pa;
+          anchor = anchor
+            ? anchor.insertParagraph(text, Word.InsertLocation.after)
+            : body.insertParagraph(text, Word.InsertLocation.start);
+          anchor.alignment = opt.center ? Word.Alignment.centered : Word.Alignment.justified;
+          anchor.font.name = 'Times New Roman';
+          anchor.font.size = opt.size || 12;
+          anchor.font.bold = !!opt.bold;
+          return anchor;
         }
         function brk() {
-          const pa = body.insertParagraph('', Word.InsertLocation.end);
-          pa.insertBreak(Word.BreakType.page, Word.InsertLocation.after);
+          para('', {});
+          anchor.insertBreak(Word.BreakType.page, Word.InsertLocation.after);
         }
         para(J.toUpperCase(), { center: true, bold: true, size: 14 });
         para('', {});
@@ -396,30 +511,89 @@
         brk();
         para('KATA PENGANTAR', { center: true, bold: true, size: 14 });
         (fm.kata || '').split('\n').forEach((x) => { if (x.trim()) para(x.trim(), {}); });
-        await ctx.sync();
-      });
-      const TOC = '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r></w:p><w:p><w:r><w:instrText xml:space="preserve"> TOC \\o "1-3" \\h \\z \\u </w:instrText></w:r></w:p><w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>';
-      const TOCT = TOC.replace('TOC \\o', 'TOC \\c "Table" \\o');
-      await Word.run(async (ctx) => {
-        const body = ctx.document.body;
-        const h1 = body.insertParagraph('DAFTAR ISI', Word.InsertLocation.end);
-        h1.alignment = Word.Alignment.centered; h1.font.bold = true; h1.font.size = 14; h1.font.name = 'Times New Roman';
+        const h1 = para('DAFTAR ISI', { center: true, bold: true, size: 14 });
+        const h2 = para('DAFTAR TABEL', { center: true, bold: true, size: 14 });
         await ctx.sync();
         try {
-          const r = ctx.document.body.paragraphs.getLast();
-          r.insertOoxml('<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/><w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent>' + TOC + '</w:sdtContent></w:sdt>', Word.InsertLocation.after);
-          await ctx.sync();
-        } catch (e) {}
-        const h2 = body.insertParagraph('DAFTAR TABEL', Word.InsertLocation.end);
-        h2.alignment = Word.Alignment.centered; h2.font.bold = true; h2.font.size = 14; h2.font.name = 'Times New Roman';
-        await ctx.sync();
-        try {
-          const r2 = ctx.document.body.paragraphs.getLast();
-          r2.insertOoxml('<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/><w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent>' + TOCT + '</w:sdtContent></w:sdt>', Word.InsertLocation.after);
+          h1.insertOoxml('<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/><w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent>' + TOC + '</w:sdtContent></w:sdt>', Word.InsertLocation.after);
+          h2.insertOoxml('<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/><w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent>' + TOCT + '</w:sdtContent></w:sdt>', Word.InsertLocation.after);
           await ctx.sync();
         } catch (e) {}
       });
       msg2('Cover, halaman depan, Daftar Isi & Daftar Tabel dibuat. Klik kanan field > Update Field bila isi berubah.');
+    } catch (e) { msg2('Error: ' + e.message); }
+  };
+  function rapikanJudul(s) {
+    const teks = String(s || '').replace(/\s+/g, ' ').trim();
+    const huruf = teks.match(/[A-Za-z]/g) || [];
+    if (huruf.length < 20) return teks;
+    const besar = huruf.filter((c) => c >= 'A' && c <= 'Z').length;
+    if (besar / huruf.length < 0.62) return teks;
+    const kecil = new Set(['dan', 'di', 'ke', 'dari', 'untuk', 'dengan', 'yang', 'pada', 'dalam', 'atau',
+      'adalah', 'antara', 'terhadap', 'melalui', 'secara', 'serta', 'bagi', 'oleh', 'kepada', 'tentang',
+      'hingga', 'sebagai', 'akan', 'tidak', 'dapat', 'ini', 'itu']);
+    const akronim = new Set(['spss', 'pt', 'rri', 'sdm', 'asn', 'umkm', 'bps', 'dst', 'dpr', 'dprd', 'bumn',
+      'bumd', 'kkn', 'kti', 'ui', 'ugm', 'itb', 'ipb', 'univ', 'vol', 'doi']);
+    return teks.split(' ').map((w) => {
+      const tanda = (w.match(/[.,;:]+$/) || [''])[0];
+      const wl = w.toLowerCase().slice(0, w.length - tanda.length);
+      if (kecil.has(wl)) return wl + tanda;
+      if (akronim.has(wl)) return wl.toUpperCase() + tanda;
+      return wl.charAt(0).toUpperCase() + wl.slice(1) + tanda;
+    }).join(' ');
+  }
+  $('dafpus').onclick = async () => {
+    const pr = projects.find((x) => x.id === $('proj').value);
+    if (!pr) return msg2('Pilih proyek dulu.');
+    msg2('Mengambil referensi proyek...');
+    try {
+      const rf = await call('/api/projects/' + pr.id + '/references');
+      const refs = (rf.items || []).slice(0, 60);
+      if (!refs.length) return msg2('Belum ada referensi. Unggah artikel dulu di aplikasi (tab Pustaka).');
+      const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const par = (txt, judul) => judul
+        ? '<w:p><w:pPr><w:spacing w:before="240" w:after="120"/><w:jc w:val="center"/><w:rPr><w:b/><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="28"/></w:rPr></w:pPr><w:r><w:rPr><w:b/><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="28"/></w:rPr><w:t>' + esc(txt) + '</w:t></w:r></w:p>'
+        : '<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto"/><w:ind w:left="720" w:hanging="720"/><w:jc w:val="both"/><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="24"/></w:rPr></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">' + esc(txt) + '</w:t></w:r></w:p>';
+      const baris = [];
+      for (const r of refs) {
+        const kepala = ((r.authors || '') + ' (' + (r.year || 't.t.') + '). ' + rapikanJudul(r.title || '') + '.').replace(/\s+/g, ' ').trim();
+        const sisa = [r.jurnal, r.doi ? '' : r.url].filter(Boolean).join('. ');
+        baris.push((kepala + (sisa ? ' ' + sisa + '.' : '')).trim());
+        if (r.doi) baris.push('https://doi.org/' + r.doi);
+      }
+      const ooxmlJudul = par('DAFTAR PUSTAKA', true);
+      const ooxmlIsi = baris.map((b) => par(b, false)).join('');
+      const hasil = await Word.run(async (ctx) => {
+        const paras = ctx.document.body.paragraphs;
+        paras.load('items');
+        await ctx.sync();
+        paras.items.forEach((p) => p.load('text'));
+        await ctx.sync();
+        const n = paras.items.length;
+        let idx = -1;
+        for (let i = n - 1; i >= 0; i--) {
+          if (/^(?:\d{1,2}\.\s*)?daftar pustaka$/.test(norm(paras.items[i].text))) { idx = i; break; }
+        }
+        if (idx >= 0) {
+          // Ganti isi lama: hapus paragraf setelah judul sampai judul bab/daftar berikutnya (dari bawah ke atas)
+          let end = idx + 1;
+          for (let i = idx + 1; i < n; i++) {
+            if (/^(bab\s+[ivx0-9]+|daftar\s|lampiran\b)/.test(norm(paras.items[i].text))) break;
+            end = i + 1;
+          }
+          const gantiJumlah = end - idx - 1;
+          for (let i = end - 1; i > idx; i--) paras.items[i].delete();
+          paras.items[idx].insertOoxml(ooxmlIsi, Word.InsertLocation.after);
+          await ctx.sync();
+          return { ganti: gantiJumlah, baru: baris.length };
+        }
+        // Judul belum ada → sisipkan di posisi kursor (judul DAFTAR PUSTAKA ikut di dalam blok)
+        ctx.document.getSelection().insertOoxml(ooxmlJudul + ooxmlIsi, Word.InsertLocation.before);
+        await ctx.sync();
+        return { ganti: 0, baru: baris.length };
+      });
+      msg2('Daftar Pustaka ditulis ulang: ' + hasil.baru + ' baris' +
+        (hasil.ganti ? ' (mengganti ' + hasil.ganti + ' baris lama).' : ' — judul "DAFTAR PUSTAKA" belum ada, disisipkan di posisi kursor.'));
     } catch (e) { msg2('Error: ' + e.message); }
   };
   async function pageNum(fmt) {
