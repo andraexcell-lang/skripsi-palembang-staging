@@ -1,0 +1,308 @@
+using System;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+using Microsoft.Office.Interop.Word;
+using Microsoft.Web.WebView2.Core;
+
+namespace SkripsiPalembang.Addin
+{
+    // Jembatan JSON antara panel.html (WebView2) dan objek Word.
+    // Protokol: web -> {id, cmd, data}   native -> {id, ok, data|error}
+    //
+    // Sisip memakai engine Selection (TypeText/TypeParagraph + format per paragraf).
+    // Catatan: Range.InsertXML DITOLAK Word untuk XML buatan kita (diuji menyeluruh
+    // di uji/UjiKata.cs) — satu-satunya XML yang diterima adalah WordOpenXML milik Word).
+    internal static class Jembatan
+    {
+        static readonly JavaScriptSerializer Js = new JavaScriptSerializer();
+
+        const int WdFieldEmpty = -1;
+        const int WdHeaderFooterPrimary = 1;
+
+        public static void Diterima(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            string balasId = null;
+            try
+            {
+                Dictionary<string, object> msg = Js.Deserialize<Dictionary<string, object>>(e.WebMessageAsJson);
+                if (msg.ContainsKey("id")) balasId = Convert.ToString(msg["id"]);
+                string cmd = msg.ContainsKey("cmd") ? Convert.ToString(msg["cmd"]) : "";
+                Dictionary<string, object> data = msg.ContainsKey("data") ? msg["data"] as Dictionary<string, object> : null;
+                if (data == null) data = new Dictionary<string, object>();
+
+                Dictionary<string, object> resp = new Dictionary<string, object>();
+                resp["id"] = balasId;
+                try
+                {
+                    resp["ok"] = true;
+                    resp["data"] = Proses(cmd, data);
+                }
+                catch (Exception ex)
+                {
+                    resp["ok"] = false;
+                    resp["error"] = ex.Message;
+                    Util.Log("ERR " + cmd + ": " + ex.Message);
+                }
+                CoreWebView2 wv = sender as CoreWebView2;
+                if (wv != null) wv.PostWebMessageAsJson(Js.Serialize(resp));
+            }
+            catch (Exception ex) { Util.Log("Jembatan: " + ex); }
+        }
+
+        // ---------------- pemetaan JSON ----------------
+
+        static string GS(Dictionary<string, object> d, string k, string def)
+        {
+            if (!d.ContainsKey(k) || d[k] == null) return def;
+            return Convert.ToString(d[k]);
+        }
+
+        static bool GB(Dictionary<string, object> d, string k, bool def)
+        {
+            if (!d.ContainsKey(k) || d[k] == null) return def;
+            try { return Convert.ToBoolean(d[k]); } catch { return def; }
+        }
+
+        static int GI(Dictionary<string, object> d, string k, int def)
+        {
+            if (!d.ContainsKey(k) || d[k] == null) return def;
+            try { return Convert.ToInt32(d[k]); } catch { return def; }
+        }
+
+        static List<Dictionary<string, object>> GA(Dictionary<string, object> d, string k)
+        {
+            List<Dictionary<string, object>> outp = new List<Dictionary<string, object>>();
+            if (!d.ContainsKey(k)) return outp;
+            object[] arr = d[k] as object[];
+            if (arr == null) return outp;
+            foreach (object o in arr)
+            {
+                Dictionary<string, object> it = o as Dictionary<string, object>;
+                if (it != null) outp.Add(it);
+            }
+            return outp;
+        }
+
+        internal static object Proses(string cmd, Dictionary<string, object> data)
+        {
+            switch (cmd)
+            {
+                case "ping":
+                    return new { versi = Util.Versi, word = App() == null ? "?" : Convert.ToString(App().Version) };
+                case "baca":
+                    return Baca();
+                case "sisip":
+                    return Sisip(GS(data, "posisi", "kursor"), GA(data, "blok"));
+                case "sisipSub":
+                    return SisipSub(GS(data, "label", ""), GS(data, "judul", ""), GA(data, "blok"));
+                case "gantiDapus":
+                    return GantiDapus(Doc(), GA(data, "baris"));
+                case "nomorHalaman":
+                    return NomorHalaman(GS(data, "gaya", "arab"));
+                case "bacaSeleksi":
+                    return new { teks = App().Selection.Range.Text };
+                case "gantiSeleksi":
+                    App().Selection.Range.Text = GS(data, "teks", "");
+                    return new { ok = true };
+                default:
+                    throw new Exception("Perintah tidak dikenal: " + cmd);
+            }
+        }
+
+        // ---------------- Word dasar ----------------
+
+        static Application App() { return Koneksi.App; }
+
+        static Document Doc()
+        {
+            Application app = App();
+            if (app == null) throw new Exception("Add-in belum terhubung ke Word.");
+            if (app.Documents.Count == 0) throw new Exception("Buka atau buat dokumen Word dulu.");
+            return app.ActiveDocument;
+        }
+
+        static string TeksParagraf(Document doc, int idx1)
+        {
+            return Util.Bersih(doc.Paragraphs[idx1].Range.Text);
+        }
+
+        // Seluruh paragraf dokumen (untuk pindai sub-bab kosong)
+        static object Baca()
+        {
+            Document doc = Doc();
+            int n = Math.Min(doc.Paragraphs.Count, 4000);
+            List<string> arr = new List<string>(n);
+            for (int i = 1; i <= n; i++) arr.Add(TeksParagraf(doc, i));
+            return new { paragraf = arr };
+        }
+
+        // Cari paragraf judul (kemunculan terakhir, seperti taskpane.js) — 1-based, -1 bila tak ada
+        internal static int CariJudul(Document doc, string label)
+        {
+            int n = doc.Paragraphs.Count;
+            for (int i = n; i >= 1; i--)
+            {
+                if (Util.CocokJudul(TeksParagraf(doc, i), label)) return i;
+            }
+            return -1;
+        }
+
+        // ---------------- engine sisip ----------------
+
+        static void FormatParagraf(Range pp, int size, bool bold, bool center, bool hang)
+        {
+            pp.Font.Name = "Times New Roman";
+            pp.Font.Size = size;
+            pp.Font.Bold = bold ? -1 : 0;
+            pp.ParagraphFormat.Alignment = center
+                ? WdParagraphAlignment.wdAlignParagraphCenter
+                : WdParagraphAlignment.wdAlignParagraphJustify;
+            pp.ParagraphFormat.SpaceAfter = 0;
+            if (hang)
+            {
+                pp.ParagraphFormat.LeftIndent = 36;   // 720 twips = 36 pt
+                pp.ParagraphFormat.FirstLineIndent = -36;
+            }
+        }
+
+        // Sisipkan daftar item di posisi pos (0 = awal dokumen):
+        //   {teks, bold, size, center, hang, pageBreak, toc:"isi"|"tabel"}
+        // tiap baris \n menjadi paragraf baru; pageBreak = paragraf BERIKUTNYA mulai halaman baru.
+        internal static void SisipBlok(Document doc, int pos, List<Dictionary<string, object>> blok)
+        {
+            Selection sel = App().Selection;
+            sel.SetRange(pos, pos);
+            bool pendingBreak = false;
+            foreach (Dictionary<string, object> it in blok)
+            {
+                string toc = GS(it, "toc", null);
+                if (toc != null)
+                {
+                    string code = toc == "tabel"
+                        ? " TOC \\c \"Table\" \\o \"1-3\" \\h \\z \\u "
+                        : " TOC \\o \"1-3\" \\h \\z \\u ";
+                    Range fr = doc.Range(sel.Start, sel.Start);
+                    Field f = fr.Fields.Add(fr, (WdFieldType)WdFieldEmpty, code, true);
+                    try { f.Update(); } catch { }
+                    sel.SetRange(f.Result.End, f.Result.End);
+                    pendingBreak = false;
+                    continue;
+                }
+                string teks = GS(it, "teks", "");
+                bool center = GB(it, "center", false);
+                bool bold = GB(it, "bold", false);
+                bool hang = GB(it, "hang", false);
+                int size = GI(it, "size", 12);
+                bool pageBreak = GB(it, "pageBreak", false);
+
+                foreach (string b in teks.Split(new char[] { '\n' }))
+                {
+                    string satu = b.TrimEnd('\r');
+                    if (satu.Length > 0) sel.TypeText(satu);
+                    sel.TypeParagraph();
+                    Paragraph pp = doc.Range(sel.Start - 1, sel.Start - 1).Paragraphs[1];
+                    FormatParagraf(pp.Range, size, bold, center, hang);
+                    if (pendingBreak)
+                    {
+                        pp.Range.ParagraphFormat.PageBreakBefore = -1;
+                        pendingBreak = false;
+                    }
+                }
+                if (pageBreak) pendingBreak = true;
+            }
+        }
+
+        // sisip {posisi:'kursor'|'awal', blok:[...]}
+        static object Sisip(string posisi, List<Dictionary<string, object>> blok)
+        {
+            Document doc = Doc();
+            int pos = posisi == "awal" ? 0 : App().Selection.Start;
+            SisipBlok(doc, pos, blok);
+            return new { ok = true };
+        }
+
+        // sisipSub {label, judul, blok} — bila judul sudah ada di dokumen, isi disisipkan
+        // tepat setelah judulnya; kalau belum ada, judul+isi disisipkan di posisi kursor.
+        static object SisipSub(string label, string judul, List<Dictionary<string, object>> blok)
+        {
+            Document doc = Doc();
+            int idx = CariJudul(doc, label);
+            if (idx >= 0)
+            {
+                int pos = Math.Min(doc.Paragraphs[idx].Range.End, doc.Content.End);
+                SisipBlok(doc, pos, blok);
+                return new { cara = "setelah-judul" };
+            }
+            Dictionary<string, object> kepala = new Dictionary<string, object>();
+            kepala["teks"] = judul;
+            kepala["bold"] = true;
+            kepala["size"] = 13;
+            List<Dictionary<string, object>> gabung = new List<Dictionary<string, object>>();
+            gabung.Add(kepala);
+            gabung.AddRange(blok);
+            SisipBlok(doc, App().Selection.Start, gabung);
+            return new { cara = "kursor" };
+        }
+
+        // gantiDapus {baris:[teks,...]} — judul DAFTAR PUSTAKA dicari (termasuk "6. DAFTAR PUSTAKA"),
+        // isi lama dihapus sampai judul bab/daftar berikutnya, lalu entri baru (gaya hanging)
+        // disisipkan. Bila judul belum ada: judul+entri disisipkan di posisi kursor.
+        internal static object GantiDapus(Document doc, List<Dictionary<string, object>> baris)
+        {
+            int n = doc.Paragraphs.Count;
+            int idx = -1;
+            for (int i = n; i >= 1; i--)
+            {
+                if (Regex.IsMatch(Util.Norm(TeksParagraf(doc, i)), @"^(?:\d{1,2}\.\s*)?daftar pustaka$")) { idx = i; break; }
+            }
+            List<Dictionary<string, object>> entri = new List<Dictionary<string, object>>();
+            foreach (Dictionary<string, object> b in baris)
+            {
+                Dictionary<string, object> e = new Dictionary<string, object>(b);
+                e["hang"] = true;
+                e["size"] = 12;
+                entri.Add(e);
+            }
+            if (idx >= 0)
+            {
+                int akhir = idx;
+                for (int i = idx + 1; i <= n; i++)
+                {
+                    if (Regex.IsMatch(Util.Norm(TeksParagraf(doc, i)), @"^(bab\s+[ivx0-9]+|daftar\s|lampiran\b)")) break;
+                    akhir = i;
+                }
+                int jumlah = akhir - idx;
+                for (int i = akhir; i > idx; i--) doc.Paragraphs[i].Range.Delete();
+                int pos = Math.Min(doc.Paragraphs[idx].Range.End, doc.Content.End);
+                SisipBlok(doc, pos, entri);
+                return new { ganti = jumlah };
+            }
+            Dictionary<string, object> kepala = new Dictionary<string, object>();
+            kepala["teks"] = "DAFTAR PUSTAKA";
+            kepala["bold"] = true;
+            kepala["size"] = 14;
+            kepala["center"] = true;
+            List<Dictionary<string, object>> gabung = new List<Dictionary<string, object>>();
+            gabung.Add(kepala);
+            gabung.AddRange(entri);
+            SisipBlok(doc, App().Selection.Start, gabung);
+            return new { ganti = 0 };
+        }
+
+        // nomorHalaman {gaya:'rom'|'arab'} — footer bagian pertama, field PAGE
+        static object NomorHalaman(string gaya)
+        {
+            Document doc = Doc();
+            HeaderFooter foot = doc.Sections[1].Footers[(WdHeaderFooterIndex)WdHeaderFooterPrimary];
+            foot.Range.Text = "";
+            Range r = foot.Range;
+            r.Collapse(WdCollapseDirection.wdCollapseStart);
+            string kode = gaya == "rom" ? " PAGE \\* ROMAN \\* MERGEFORMAT " : " PAGE \\* MERGEFORMAT ";
+            Field f = r.Fields.Add(r, (WdFieldType)WdFieldEmpty, kode, true);
+            f.Update();
+            foot.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphCenter;
+            return new { ok = true };
+        }
+    }
+}
