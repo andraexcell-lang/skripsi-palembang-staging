@@ -73,11 +73,14 @@ namespace SkripsiPalembang.Addin
         static List<Dictionary<string, object>> GA(Dictionary<string, object> d, string k)
         {
             List<Dictionary<string, object>> outp = new List<Dictionary<string, object>>();
-            if (!d.ContainsKey(k)) return outp;
-            object[] arr = d[k] as object[];
+            if (!d.ContainsKey(k) || d[k] == null) return outp;
+            // JavaScriptSerializer mengembalikan ArrayList untuk array JSON —
+            // "as object[]" menghasilkan null (terbukti: blok cover terbaca 0).
+            System.Collections.IEnumerable arr = d[k] as System.Collections.IEnumerable;
             if (arr == null) return outp;
             foreach (object o in arr)
             {
+                if (o is string) continue;
                 Dictionary<string, object> it = o as Dictionary<string, object>;
                 if (it != null) outp.Add(it);
             }
@@ -90,9 +93,15 @@ namespace SkripsiPalembang.Addin
             {
                 case "ping":
                     return new { versi = Util.Versi, word = App() == null ? "?" : Convert.ToString(App().Version) };
+                case "errJs":
+                    // Laporan error JavaScript dari panel (window.onerror) — kunci debug UI
+                    Util.Log("ERRJS: " + GS(data, "pesan", "(tanpa pesan)"));
+                    return new { };
                 case "baca":
                     return Baca();
                 case "sisip":
+                    Util.Log("sisip diterima: posisi=" + GS(data, "posisi", "kursor")
+                        + ", blok=" + GA(data, "blok").Count);
                     return Sisip(GS(data, "posisi", "kursor"), GA(data, "blok"));
                 case "sisipSub":
                     return SisipSub(GS(data, "label", ""), GS(data, "judul", ""), GA(data, "blok"));

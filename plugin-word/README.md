@@ -47,7 +47,7 @@ powershell -ExecutionPolicy Bypass -File build-installer.ps1 # -> build\SkripsiP
   meski sudah divalidasi skema — satu-satunya XML yang diterima adalah
   WordOpenXML milik Word sendiri (diuji menyeluruh). Karena itu seluruh sisip
   memakai engine Selection interop, sudah ditest 27/27 lulus.
-- Panel di-host: `https://skripsi-palembang-staging.vercel.app/word/panel.html`
+- Panel di-host: `https://skripsi-palembang-saas.vercel.app/word/panel.html` (frontend produksi; API default = backend produksi)
   (konstanta `Panel.Url`). API default panel = backend staging Railway.
 - `WebView2Loader.x64/x88` disalin sesuai arsitektur proses Word saat panel
   dibuka, lalu di-`LoadLibrary` agar DllImport Core.dll menemukannya.

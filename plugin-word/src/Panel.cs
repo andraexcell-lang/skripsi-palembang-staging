@@ -7,25 +7,30 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace SkripsiPalembang.Addin
 {
-    // Jendela panel: WebView2 yang memuat halaman panel.html milik kita (hosting Vercel).
-    public class Panel : Form
+    // Konten panel: WebView2 yang memuat halaman panel.html milik kita (hosting Vercel).
+    // Kelas ini TERDAFTAR sebagai COM (pola kompetitor): Office membuatnya lewat
+    // ICTPFactory.CreateCTP(ProgId) lalu menempatkannya sebagai task pane DI DALAM
+    // jendela Word. Bila pabrik CTP tak tersedia, PanelJendela membungkusnya.
+    [ComVisible(true)]
+    [Guid(PanelKontrol.ClassGuid)]
+    [ClassInterface(ClassInterfaceType.AutoDual)]
+    public class PanelKontrol : UserControl
     {
-        // Halaman panel versi desktop (dihosTing di frontend staging)
-        public const string Url = "https://skripsi-palembang-staging.vercel.app/word/panel.html";
+        public const string ClassGuid = "7E5C1A94-2B6D-4F3E-8A19-C0D47B2E6F51";
+        public const string ProgIdCtp = "SkripsiPalembang.Addin.PanelKontrol";
+        // Halaman panel versi desktop (di-hosting di frontend PRODUKSI)
+        public const string Url = "https://skripsi-palembang-saas.vercel.app/word/panel.html";
 
         WebView2 _wv;
         Label _pesan;
+        bool _mulai;
 
         [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern IntPtr LoadLibrary(string lpFileName);
 
-        public Panel()
+        public PanelKontrol()
         {
-            Text = "Skripsi Palembang";
-            Width = 480;
-            Height = 760;
-            StartPosition = FormStartPosition.CenterScreen;
-            MinimumSize = new System.Drawing.Size(380, 480);
+            Dock = DockStyle.Fill;
 
             _wv = new WebView2();
             _wv.Dock = DockStyle.Fill;
@@ -38,11 +43,13 @@ namespace SkripsiPalembang.Addin
             _pesan.Visible = false;
             Controls.Add(_pesan);
 
-            Shown += async delegate { await Mulai(); };
+            HandleCreated += async delegate { await Mulai(); };
         }
 
         async System.Threading.Tasks.Task Mulai()
         {
+            if (_mulai) return;
+            _mulai = true;
             try
             {
                 SiapkanLoader();
@@ -84,13 +91,28 @@ namespace SkripsiPalembang.Addin
         {
             try
             {
-                string dir = Path.GetDirectoryName(typeof(Panel).Assembly.Location);
+                string dir = Path.GetDirectoryName(typeof(PanelKontrol).Assembly.Location);
                 string src = Path.Combine(dir, IntPtr.Size == 8 ? "WebView2Loader.x64.dll" : "WebView2Loader.x86.dll");
                 string dst = Path.Combine(dir, "WebView2Loader.dll");
                 if (File.Exists(src)) File.Copy(src, dst, true);
                 if (File.Exists(dst)) LoadLibrary(dst);
             }
             catch (Exception e) { Util.Log("SiapkanLoader: " + e.Message); }
+        }
+    }
+
+    // Fallback: panel sebagai jendela terpisah (bila VSTO CTP tidak tersedia).
+    public class PanelJendela : Form
+    {
+        public PanelJendela()
+        {
+            Text = "Skripsi Palembang";
+            Width = 480;
+            Height = 760;
+            StartPosition = FormStartPosition.CenterScreen;
+            MinimumSize = new System.Drawing.Size(380, 480);
+
+            Controls.Add(new PanelKontrol());
         }
 
         public void Tampilkan()

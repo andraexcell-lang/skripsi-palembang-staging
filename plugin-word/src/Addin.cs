@@ -2,83 +2,58 @@ using System;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Office.Interop.Word;
+using Extensibility;           // IDTExtensibility2 + ext_ConnectMode/ext_DisconnectMode (PIA, di-embed)
+using Microsoft.Office.Core;   // IRibbonExtensibility (PIA OFFICE.DLL, di-embed)
 
 namespace SkripsiPalembang.Addin
 {
-    public enum ext_ConnectMode
-    {
-        ext_cm_AfterStartup = 0,
-        ext_cm_Startup = 1,
-        ext_cm_External = 2,
-        ext_cm_OnDemand = 3,
-        ext_cm_CommandLine = 4
-    }
-
-    public enum ext_DisconnectMode
-    {
-        ext_dm_HostShutdown = 0,
-        ext_dm_UserClosed = 1,
-        ext_dm_SolutionClosed = 2,
-        ext_dm_Disconnected = 3
-    }
-
-    // IDTExtensibility2 — IID standar Office {B65AD801-ABAF-11D0-BB8B-00A0C90F2744}
-    // Dideklarasikan manual (urutan vtable: OnConnection, OnDisconnect, OnAddInsUpdate,
-    // OnStartupComplete, OnBeginShutdown) supaya tidak bergantung pada tools VSTO.
-    [Guid("B65AD801-ABAF-11D0-BB8B-00A0C90F2744")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    public interface IDTExtensibility2
-    {
-        void OnConnection(object Application, ext_ConnectMode ConnectMode, object AddInInst, ref Array Custom);
-        void OnDisconnection(ext_DisconnectMode RemoveMode, ref Array Custom);
-        void OnAddInsUpdate(ref Array Custom);
-        void OnStartupComplete(ref Array Custom);
-        void OnBeginShutdown(ref Array Custom);
-    }
-
-    // IRibbonExtensibility — IID standar Office {0006F930-0000-0000-C000-000000000046}.
-    // Hanya GetCustomUI pada vtable; callback (onAction/onLoad) dipanggil lewat
-    // IDispatch kelas ini (ClassInterface AutoDual).
-    [Guid("0006F930-0000-0000-C000-000000000046")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    public interface IRibbonExtensibility
-    {
-        void GetCustomUI(string RibbonID, out string RibbonXml);
-    }
-
+    // Interface COM resmi (Extensibility.dll + OFFICE.DLL) di-EMBED ke assembly
+    // lewat /link (Embed Interop Types): atribut Guid/InterfaceType/DispId persis
+    // definisi Microsoft — dulu dideklarasikan manual dan menyebabkan Word crash
+    // (vtable IUnknown vs dual + IID ribbon salah). Kelas memakai pola template
+    // COM add-in Visual Studio: ClassInterface AutoDual, callback via IDispatch.
     [ComVisible(true)]
     [Guid(Koneksi.ClassGuid)]
     [ClassInterface(ClassInterfaceType.AutoDual)]
-    public class Koneksi : IDTExtensibility2, IRibbonExtensibility
+    public class Koneksi : IDTExtensibility2, IRibbonExtensibility, Microsoft.Office.Core.ICustomTaskPaneConsumer
     {
         public const string ClassGuid = "6F9B2E7A-1C4D-4A85-9E3F-7B2D8C5A0146";
+
+        public Koneksi() { Util.Log("ctor Koneksi"); }
 
         // Akses aplikasi Word dari jembatan pesan panel (dipanggil di UI thread yang sama)
         internal static Microsoft.Office.Interop.Word.Application App;
 
-        Panel _panel;
+        PanelJendela _panel;            // fallback: jendela terpisah
+        Microsoft.Office.Core.ICTPFactory _ctpFactory;   // pabrik CTP dari Office (pola kompetitor)
+        Microsoft.Office.Core.CustomTaskPane _ctp;        // panel di dalam jendela Word
         object _ribbon;
 
+        // Namespace 2009/07 (Office 2010+) — pola yang terbukti tampil di Word
+        // LTSC 2021 (persis seperti kompetitor). Namespace 2006/01 tanpa imageMso
+        // diam-diam ditolak Word: GetCustomUI terpanggil tetapi tab tidak muncul.
         const string RibbonXmlTeks =
-            "<customUI xmlns=\"http://schemas.openxmlformats.org/office/2006/01/customui\" onLoad=\"OnLoad\">" +
+            "<customUI xmlns='http://schemas.microsoft.com/office/2009/07/customui'>" +
             "<ribbon><tabs>" +
-            "<tab id=\"tabSkripsi\" label=\"Skripsi Palembang\">" +
-            "<group id=\"grpPanel\" label=\"Skripsi Palembang\">" +
-            "<button id=\"btnBukaPanel\" label=\"Buka Panel\" size=\"large\" onAction=\"BukaPanel\"" +
-            " screentip=\"Buka panel Skripsi Palembang\"" +
-            " supertip=\"Tulis sub-bab, sampul, daftar isi, dan daftar pustaka langsung di dokumen.\"/>" +
-            "<button id=\"btnUjiSisip\" label=\"Uji Sisip\" size=\"normal\" onAction=\"UjiSisip\"" +
-            " screentip=\"Sisip teks uji\"" +
-            " supertip=\"Menyisipkan satu paragraf uji coba di posisi kursor.\"/>" +
-            "</group>" +
-            "</tab>" +
-            "</tabs></ribbon></customUI>";
+            "<tab id='tabSkripsi' label='Skripsi Palembang'>" +
+            "<group id='grpPanel' label='Skripsi Palembang'>" +
+            "<button id='btnBukaPanel' label='Buka Panel' size='large' imageMso='TableInsertDialogWord'" +
+            " onAction='BukaPanel'" +
+            " screentip='Buka panel Skripsi Palembang'" +
+            " supertip='Tulis sub-bab, sampul, daftar isi, dan daftar pustaka langsung di dokumen.' />" +
+            "<button id='btnUjiSisip' label='Uji Sisip' size='large' imageMso='PasteTextOnly'" +
+            " onAction='UjiSisip'" +
+            " screentip='Sisip teks uji'" +
+            " supertip='Menyisipkan satu paragraf uji coba di posisi kursor.' />" +
+            "</group></tab></tabs></ribbon></customUI>";
 
-        public void OnConnection(object application, ext_ConnectMode ConnectMode, object AddInInst, ref Array Custom)
+        // ---- IDTExtensibility2 ----
+        public void OnConnection(object Application, ext_ConnectMode ConnectMode, object AddInInst, ref Array Custom)
         {
+            Util.Log("OnConnection dipanggil, mode=" + ConnectMode);
             try
             {
-                App = (Microsoft.Office.Interop.Word.Application)application;
+                App = (Microsoft.Office.Interop.Word.Application)Application;
                 Util.Log("OnConnection, Word " + App.Version);
             }
             catch (Exception e) { Util.Log("OnConnection gagal: " + e.Message); }
@@ -94,6 +69,16 @@ namespace SkripsiPalembang.Addin
         public void OnAddInsUpdate(ref Array Custom) { }
         public void OnStartupComplete(ref Array Custom) { }
 
+        // Dipanggil Office bila add-in mengimplementasi ICustomTaskPaneConsumer —
+        // pabrik CTP dipakai agar panel tampil DI DALAM jendela Word sebagai task
+        // pane, sama seperti kompetitor (pola terverifikasi via analisis statis
+        // MantraAddin.dll: ICustomTaskPaneConsumer + CreateCTP(ProgIdPanelControl)).
+        public void CTPFactoryAvailable(Microsoft.Office.Core.ICTPFactory CTPFactoryInst)
+        {
+            Util.Log("CTPFactoryAvailable — pabrik task pane diterima Word");
+            _ctpFactory = CTPFactoryInst;
+        }
+
         public void OnBeginShutdown(ref Array Custom)
         {
             TutupPanel();
@@ -103,6 +88,11 @@ namespace SkripsiPalembang.Addin
         {
             try
             {
+                if (_ctp != null)
+                {
+                    _ctp.Visible = false;
+                    _ctp = null;
+                }
                 if (_panel != null && !_panel.IsDisposed)
                 {
                     if (_panel.InvokeRequired) _panel.BeginInvoke(new MethodInvoker(delegate { _panel.Close(); }));
@@ -113,9 +103,10 @@ namespace SkripsiPalembang.Addin
         }
 
         // ---- IRibbonExtensibility ----
-        public void GetCustomUI(string RibbonID, out string RibbonXml)
+        public string GetCustomUI(string RibbonID)
         {
-            RibbonXml = RibbonXmlTeks;
+            Util.Log("GetCustomUI dipanggil: " + RibbonID);
+            return RibbonXmlTeks;
         }
 
         // ---- Callback ribbon (lewat IDispatch / AutoDual) ----
@@ -129,10 +120,57 @@ namespace SkripsiPalembang.Addin
         {
             try
             {
-                if (_panel == null || _panel.IsDisposed) _panel = new Panel();
+                // Utamakan Custom Task Pane (pabrik CTP Office) — panel tampil
+                // di dalam jendela Word; bila pabrik tak ada, jendela terpisah.
+                if (_ctpFactory != null)
+                {
+                    if (_ctp == null) _ctp = CobaBuatCtp();
+                    if (_ctp != null)
+                    {
+                        _ctp.Visible = true;
+                        return;
+                    }
+                }
+                if (_panel == null || _panel.IsDisposed) _panel = new PanelJendela();
                 _panel.Tampilkan();
             }
-            catch (Exception e) { Util.Log("BukaPanel: " + e.Message); }
+            catch (Exception e)
+            {
+                Util.Log("BukaPanel: " + e.Message);
+                // Fallback: jendela terpisah bila CTP gagal
+                try
+                {
+                    if (_panel == null || _panel.IsDisposed) _panel = new PanelJendela();
+                    _panel.Tampilkan();
+                }
+                catch (Exception e2) { Util.Log("BukaPanel fallback: " + e2.Message); }
+            }
+        }
+
+        // Membuat task pane via pabrik CTP. Argumen ke-3 CreateCTP = "jendela induk"
+        // dan WAJIB valid (null ditolak Word: "Jendela induk yang diminta tidak
+        // valid"). Coba beberapa kandidat sampai pabrik menerima; kegagalan semua =
+        // kembali null → caller memakai jendela terpisah.
+        Microsoft.Office.Core.CustomTaskPane CobaBuatCtp()
+        {
+            var kandidat = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, object>>();
+            try { if (App.Documents.Count > 0) kandidat.Add(new System.Collections.Generic.KeyValuePair<string, object>("ActiveWindow", App.ActiveWindow)); } catch { }
+            try { if (App.Documents.Count > 0) kandidat.Add(new System.Collections.Generic.KeyValuePair<string, object>("ActiveDocument.ActiveWindow", App.ActiveDocument.ActiveWindow)); } catch { }
+            try { kandidat.Add(new System.Collections.Generic.KeyValuePair<string, object>("Application", App)); } catch { }
+            try { if (App.Documents.Count > 0) kandidat.Add(new System.Collections.Generic.KeyValuePair<string, object>("ActiveWindow.Hwnd", App.ActiveWindow.Hwnd)); } catch { }
+
+            foreach (System.Collections.Generic.KeyValuePair<string, object> kv in kandidat)
+            {
+                try
+                {
+                    Microsoft.Office.Core.CustomTaskPane ctp =
+                        _ctpFactory.CreateCTP(PanelKontrol.ProgIdCtp, "Skripsi Palembang", kv.Value);
+                    Util.Log("CTP dibuat, jendela induk=" + kv.Key);
+                    return ctp;
+                }
+                catch (Exception e) { Util.Log("CreateCTP induk=" + kv.Key + " gagal: " + e.Message); }
+            }
+            return null;
         }
 
         public void UjiSisip(object control)
