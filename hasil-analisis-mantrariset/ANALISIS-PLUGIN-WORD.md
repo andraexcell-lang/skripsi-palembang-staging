@@ -348,6 +348,37 @@ kursor di akhir dokumen; sesi panel masih login — localStorage utuh):
 sama sekali. Artefak: skrip `mani-a-buka.ps1`, `mani-b-proyek.ps1`, `mani-b2-peta.ps1`,
 `mani-c-generate.ps1`, `mani-d-hasil.ps1`; bukti layar `mantra-21-retry-error.png`.
 
+### 11.2.2 Generate 2.2–2.6 berurutan (12 Okt, lanjutan) — posisi blok basi, penghapusan diam-diam
+
+Lima sub Bab II tersisa diklik berurutan via UIA (tiap sub dipantau sampai selesai/gagal,
+tanpa menyentuh panel di antaranya). Hasil:
+
+| Sub | Sinyal panel | Waktu | Delta teks | Kenyataan di dokumen |
+|---|---|---|---|---|
+| 2.2 Kerangka Teori | **GAGAL** `<!DOCTYPE` (119 dtk) | draf 7 dtk | +3.149 | draf tersisa; **BAB II terbit ganda** (par 88 — par 82 sudah memuat BAB II gabungan) |
+| 2.3 Hubungan Antar Variabel | ✓ selesai + "Daftar Pustaka diperbarui" | 89 dtk | +23.260 | **±9,7k tergerus replacement 2.4** — tersisa 13.547 kar + **7 judul "Judul 3" kosong** |
+| 2.4 Penelitian Terdahulu | ✓ selesai | 62 dtk | +1.650 (memuncak +3.916 lalu menyusut) | judul + isi **HILANG TOTAL** |
+| 2.5 Kerangka Berpikir | ✓ selesai | 27 dtk | +163 | judul + isi **HILANG TOTAL** |
+| 2.6 Hipotesis | ✓ selesai | 9 dtk | **+0** (36.372 → 34.821 persis) | draf ditimpa **kosong**; judul tak pernah tersisa |
+
+**Diagnosis:** `tulisLengkap` mereka menghapus "blok draf" lewat **posisi (`blokAwal`/`blokAkhir`)
+yang dihitung saat draf ditulis**. Generate berurutan menggeser seluruh dokumen → posisi basi
+menunjuk ke isi sub SEBELUMNYA → tiap penggantian menggerogoti sub terdahulu diam-diam
+(efek berantai: 2.4 menggerogoti 2.3, 2.5 menggerogoti 2.4, 2.6 menghapus drafnya sendiri
+lalu melaporkan sukses dengan net nol). Panel menampilkan **✓ hijau di semua sub**; tidak ada
+satu pun pesan kesalahan untuk penghapusan ini. Varian dari temuan §11.3.4 (posisi blok rapuh)
+— kini terbukti merusak **tanpa ganti dokumen**, cukup generate beruntun.
+
+**Bukti akhir** (`mantra-bab2-21.docx`, 175 paragraf, 34.821 kar): par 82 "…gambar.BAB II
+TINJAUAN PUSTAKA" (gabungan), par 88 BAB II ganda; 2.1 (3.177) + 2.2 draf (3.125) utuh;
+2.3 tersisa 13.547 kar + 7 Judul 3 kosong; **2.4–2.6 tanpa judul**; DAFTAR PUSTAKA 48 entri
+(dapus mereka tetap bekerja setelah sukses 2.3); markdown bersih 0 bocor; tabel 0 / gambar 0.
+
+**Paritas:** kerentanan ini **tidak ada di plugin kita** — `SisipSub` native menghitung posisi
+hidup (`CariJudul`/`Range` segar) tiap sisip, tanpa penyimpanan blok antar-generate. Pelajaran:
+jangan percayai posisi rentang lintas-tahap, dan penanda "✓ selesai" harus memvalidasi hasil
+akhir — bukan sekadar respons server diterima.
+
 ### 11.3 Bug lain yang terlihat
 
 1. **Markdown tidak dibersihkan**: teks sisipan memuat asterisk harfiah
