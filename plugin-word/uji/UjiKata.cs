@@ -133,9 +133,10 @@ namespace UjiKata
                     if (idx2 > 0)
                     {
                         Range hp = doc1.Paragraphs[idx2].Range;
-                        Oke("sisipSub: judul baru tebal 13pt",
-                            hp.Font.Bold == -1 && hp.Font.Size == 13,
-                            "bold=" + hp.Font.Bold + " size=" + hp.Font.Size);
+                        Oke("sisipSub: judul baru Heading-2 16pt",
+                            hp.Font.Bold == -1 && hp.Font.Size == 16
+                            && hp.ParagraphFormat.OutlineLevel == WdOutlineLevel.wdOutlineLevel2,
+                            "bold=" + hp.Font.Bold + " size=" + hp.Font.Size + " outline=" + hp.ParagraphFormat.OutlineLevel);
                     }
                 });
 

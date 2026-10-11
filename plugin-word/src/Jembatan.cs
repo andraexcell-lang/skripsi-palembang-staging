@@ -194,7 +194,8 @@ namespace SkripsiPalembang.Addin
         // Sisipkan daftar item di posisi pos (0 = awal dokumen):
         //   {teks, bold, size, center, hang, pageBreak, heading:1|2|3, toc:"isi"|"tabel"}
         // tiap baris \n menjadi paragraf baru; pageBreak = paragraf BERIKUTNYA mulai halaman baru;
-        // heading = paragraf memakai gaya Heading (Judul) level itu → tampil di DAFTAR ISI.
+        // heading = paragraf memakai gaya Heading (Judul) level itu → tampil di DAFTAR ISI;
+        // mulaiHalaman = paragraf INI sendiri membuka halaman baru (abaikan bila pertama).
         internal static void SisipBlok(Document doc, int pos, List<Dictionary<string, object>> blok)
         {
             Selection sel = App().Selection;
@@ -222,7 +223,9 @@ namespace SkripsiPalembang.Addin
                 int size = GI(it, "size", 12);
                 bool pageBreak = GB(it, "pageBreak", false);
                 int heading = GI(it, "heading", 0);
+                bool mulaiHalaman = GB(it, "mulaiHalaman", false);
 
+                bool pertamaBaris = true;
                 foreach (string b in teks.Split(new char[] { '\n' }))
                 {
                     string satu = b.TrimEnd('\r');
@@ -231,11 +234,17 @@ namespace SkripsiPalembang.Addin
                     Paragraph pp = doc.Range(sel.Start - 1, sel.Start - 1).Paragraphs[1];
                     if (heading > 0) TerapkanHeading(pp, heading);
                     FormatParagraf(pp.Range, size, bold, center, hang);
+                    // Heading non-center rata kiri — justify hanya untuk isi teks.
+                    if (heading > 0 && !center) pp.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphLeft;
                     if (pendingBreak)
                     {
                         pp.Range.ParagraphFormat.PageBreakBefore = -1;
                         pendingBreak = false;
                     }
+                    // mulaiHalaman: paragraf pertama item membuka halaman baru (paritas
+                    // Mantra: judul bab selalu diawal halaman); di posisi 0 tak berlaku.
+                    if (mulaiHalaman && pertamaBaris && pp.Range.Start > 0) pp.Range.ParagraphFormat.PageBreakBefore = -1;
+                    pertamaBaris = false;
                 }
                 if (pageBreak) pendingBreak = true;
             }
@@ -262,10 +271,13 @@ namespace SkripsiPalembang.Addin
                 SisipBlok(doc, pos, blok);
                 return new { cara = "setelah-judul" };
             }
+            // Paritas Mantra: judul sub-bab yang belum ada = Heading 2 (Judul 2) 16pt
+            // tebal — otomatis jadi entri DAFTAR ISI (level 2).
             Dictionary<string, object> kepala = new Dictionary<string, object>();
             kepala["teks"] = judul;
+            kepala["heading"] = 2;
             kepala["bold"] = true;
-            kepala["size"] = 13;
+            kepala["size"] = 16;
             List<Dictionary<string, object>> gabung = new List<Dictionary<string, object>>();
             gabung.Add(kepala);
             gabung.AddRange(blok);
