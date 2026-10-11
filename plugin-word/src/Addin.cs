@@ -27,6 +27,7 @@ namespace SkripsiPalembang.Addin
         PanelJendela _panel;            // fallback: jendela terpisah
         Microsoft.Office.Core.ICTPFactory _ctpFactory;   // pabrik CTP dari Office (pola kompetitor)
         Microsoft.Office.Core.CustomTaskPane _ctp;        // panel di dalam jendela Word
+        int _ctpHwnd;                                     // hwnd jendela induk tempat _ctp dibuat
         object _ribbon;
 
         // Namespace 2009/07 (Office 2010+) — pola yang terbukti tampil di Word
@@ -92,6 +93,7 @@ namespace SkripsiPalembang.Addin
                 {
                     _ctp.Visible = false;
                     _ctp = null;
+                    _ctpHwnd = 0;
                 }
                 if (_panel != null && !_panel.IsDisposed)
                 {
@@ -124,6 +126,19 @@ namespace SkripsiPalembang.Addin
                 // di dalam jendela Word; bila pabrik tak ada, jendela terpisah.
                 if (_ctpFactory != null)
                 {
+                    // CTP menempel pada SATU jendela Word. Bila jendela induknya
+                    // sudah tertutup (mis. dokumen ditutup/diganti), _ctp jadi
+                    // YATIM: objeknya masih ada tapi tak pernah tampil lagi.
+                    // Deteksi via hwnd: bila jendela aktif berbeda, lepas CTP lama.
+                    int hwndAktif = 0;
+                    try { if (App.Documents.Count > 0) hwndAktif = App.ActiveWindow.Hwnd; } catch { }
+                    if (_ctp != null && _ctpHwnd != 0 && hwndAktif != 0 && hwndAktif != _ctpHwnd)
+                    {
+                        Util.Log("CTP lama yatim (induk " + _ctpHwnd + " != aktif " + hwndAktif + ") — dibuat ulang");
+                        try { _ctp.Visible = false; } catch { }
+                        _ctp = null;
+                        _ctpHwnd = 0;
+                    }
                     if (_ctp == null) _ctp = CobaBuatCtp();
                     if (_ctp != null)
                     {
@@ -166,6 +181,9 @@ namespace SkripsiPalembang.Addin
                     Microsoft.Office.Core.CustomTaskPane ctp =
                         _ctpFactory.CreateCTP(PanelKontrol.ProgIdCtp, "Skripsi Palembang", kv.Value);
                     Util.Log("CTP dibuat, jendela induk=" + kv.Key);
+                    // Catat hwnd jendela induk agar BukaPanel bisa mendeteksi CTP
+                    // yatim (jendela induk sudah tertutup → tak bisa tampil lagi).
+                    try { _ctpHwnd = App.ActiveWindow.Hwnd; } catch { _ctpHwnd = 0; }
                     return ctp;
                 }
                 catch (Exception e) { Util.Log("CreateCTP induk=" + kv.Key + " gagal: " + e.Message); }
