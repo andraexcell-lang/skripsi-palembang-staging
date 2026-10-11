@@ -175,9 +175,26 @@ namespace SkripsiPalembang.Addin
             }
         }
 
+        // Gaya Heading bawaan lewat ENUM, bukan nama teks: nama gaya tergantung
+        // bahasa UI Word ("Judul 1" di Indonesia, "Heading 1" di Inggris), sedangkan
+        // enum WdBuiltinStyle berlaku sama di semua bahasa. Paragraf ber-gaya Heading
+        // otomatis jadi entri field DAFTAR ISI (TOC \o "1-3" \u).
+        static void TerapkanHeading(Paragraph p, int level)
+        {
+            WdBuiltinStyle gaya = WdBuiltinStyle.wdStyleHeading1;
+            if (level == 2) gaya = WdBuiltinStyle.wdStyleHeading2;
+            else if (level >= 3) gaya = WdBuiltinStyle.wdStyleHeading3;
+            // PIA di-embed → set_Style(ref object), bukan properti Style.
+            object o = gaya;
+            try { p.set_Style(ref o); } catch { }
+            // Heading bawaan bisa berwarna biru (tema Office) — paksa hitam.
+            try { p.Range.Font.Color = 0; } catch { }
+        }
+
         // Sisipkan daftar item di posisi pos (0 = awal dokumen):
-        //   {teks, bold, size, center, hang, pageBreak, toc:"isi"|"tabel"}
-        // tiap baris \n menjadi paragraf baru; pageBreak = paragraf BERIKUTNYA mulai halaman baru.
+        //   {teks, bold, size, center, hang, pageBreak, heading:1|2|3, toc:"isi"|"tabel"}
+        // tiap baris \n menjadi paragraf baru; pageBreak = paragraf BERIKUTNYA mulai halaman baru;
+        // heading = paragraf memakai gaya Heading (Judul) level itu → tampil di DAFTAR ISI.
         internal static void SisipBlok(Document doc, int pos, List<Dictionary<string, object>> blok)
         {
             Selection sel = App().Selection;
@@ -204,6 +221,7 @@ namespace SkripsiPalembang.Addin
                 bool hang = GB(it, "hang", false);
                 int size = GI(it, "size", 12);
                 bool pageBreak = GB(it, "pageBreak", false);
+                int heading = GI(it, "heading", 0);
 
                 foreach (string b in teks.Split(new char[] { '\n' }))
                 {
@@ -211,6 +229,7 @@ namespace SkripsiPalembang.Addin
                     if (satu.Length > 0) sel.TypeText(satu);
                     sel.TypeParagraph();
                     Paragraph pp = doc.Range(sel.Start - 1, sel.Start - 1).Paragraphs[1];
+                    if (heading > 0) TerapkanHeading(pp, heading);
                     FormatParagraf(pp.Range, size, bold, center, hang);
                     if (pendingBreak)
                     {
