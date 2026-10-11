@@ -416,9 +416,112 @@ akhir — bukan sekadar respons server diterima.
 - Skrip: `recon-generate.ps1`, `peta-panel.ps1`, `recon-label2.ps1`, `struktur-dok.ps1`,
   `gen-21.ps1`, `cek-status.ps1`, `pulihkan-kerja.ps1`; screenshot `mantra-panel-screenshot3.png`.
 
+## 12. UJI REGENERATE MANUAL OWNER (2026-10-12, 01:25–02:47) + ARKEOLOGI JS PANEL
+
+Owner mengoperasikan panel Mantra secara manual (tanpa intervensi); kita mengamati pasif:
+snapshot Word COM + UIA (read-only) sebelum/sesudah, monitor 8-detik (`mani-h-monitor.log`),
+`addin.log` native mereka, dan unduhan **hanya-baca** chunk JS publik
+`/_next/static/chunks/app/word-addin/page-79f91e625aa7817d.js` (27,5 KB) + `1188-*.js`.
+
+### 12.1 Timeline sesi manual (dari `addin.log` + monitor)
+
+| Waktu | Sub (key native) | instr | tabel | Hasil |
+|---|---|---|---|---|
+| 01:25 | hubungan_variabel (2.3) | 30 | 0 | round-1: pada 02:37 panel masih "Generate" (backend kosong) — TIDAK tersimpan |
+| 01:27 | penelitian_terdahulu_naratif (2.4) | 11 | **1** | native `SisipTabel: baris=null` → tabel tak terbentuk; round-1 tidak tersimpan |
+| 01:29 | kerangka_berpikir (2.5) | 5 | 0 | round-1 tidak tersimpan |
+| 01:32 | hipotesis (2.6) | 4 | 0 | round-1 tidak tersimpan |
+| 02:24 | jenis_desain_penelitian (3.1) | 8 | 0 | ✓ round-2 |
+| 02:26 & 02:28 | latar_belakang (1.1) **dua kali** | 18 → 25 | 0 | ✓ (kali kedua beda instr — owner menambah arahan) |
+| 02:29–02:31 | 1.2–1.8 (7 sub) | 4–11 | 0 | ✓ semua |
+| 02:34 | landasan_teori (2.1) | **111** | 0 | ✓ (sub terpanjang) |
+| 02:41 | hubungan_variabel (2.3) | 25 | 0 | ✓ "Hubungan Antar Variabel selesai — Daftar Pustaka diperbarui." |
+| 02:42 | penelitian_terdahulu_naratif (2.4) | 12 | **1** | `SisipTabel: baris=null` **lagi**; status panel tetap ✓ |
+| 02:45 | hipotesis (2.6) | 4 | 0 | ✓ |
+| 02:46–02:47 | jenis_desain (3.1), populasi_sampel (3.2) | 8, 18 | 0 | ✓ |
+
+Dokumen `mantra-bab2-21.docx`: 175 par/34.821 kar → **473 par/108.156 kar**, `Saved=False`
+sepanjang sesi (tidak pernah disimpan). **Erosi blok (§11.2.2) TIDAK terulang** pada round-2
+(jarak antar-regen ~1–2 menit; sub 1.1–3.2 hidup berdampingan dengan blok utuh) — pola
+kegagalan mereka tidak deterministik; round-1 malam yang menguap semua. Status "Ulangi"
+kembali muncul setelah round-2 sukses (flag `t.terisi` dari struktur backend).
+
+### 12.2 Protokol bridge web → native (dari chunk JS publik, DEFINITIF)
+
+`window.chrome.webview.postMessage(JSON.stringify({cmd, ...}))` (string JSON):
+
+| cmd | parameter | arti |
+|---|---|---|
+| `format` | `{font,size,line}` | set font dasar dari `structure.format` (dikirim `el()` sebelum tiap aksi) |
+| `genMulai` | — | buka sesi generate (native mencatat jangkar) |
+| `judul` | `{bab, teks}` | sisip judul; **untuk sub** `teks="N.M Label"`; **untuk "▶ Judul bab" `teks` selalu `""`** |
+| `gaya` | `{g:'p'|'li', tengah, indent, nomor}` | gaya paragraf/list |
+| `kata` | `{t, b, i}` | **satu KATA per pesan, bold/italic per-run**, jeda 28 ms tiap 2 kata (efek mengetik) |
+| `para` | — | akhir paragraf |
+| `blok` | `{b}` | blok khusus (tabel/gambar) |
+| `resetKeDraf` | — | native kembali ke jangkar draf sebelum versi lengkap ditulis (**akar bug posisi basi §11.2.2**) |
+| `genSelesai` | — | tutup sesi |
+| `log` | `{teks}` | native menulis `web: <teks>` ke `addin.log` (sumber baris `instr=N tabel=N gambar=N pipaDiIsi=…`) |
+| `bangunFront` | `{judul,jenis,nama,nim,kampus,jurusan,fakultas,tahun,logo, lembar_*, kata_pengantar}` | front matter dari `GET /:id/cover` (timeout 90 dtk) |
+| `nomorHalaman` | `{gaya:'arab'|'romawi', mulai, semua}` | penomoran halaman (timeout 6 dtk) |
+
+Alur generate sub (handler `eh`): `POST /api/v1/projects/:id/generate` `{subBab,label,bab}`
+(paralel) → `genMulai` → `judul` → stream teks → parser internal jadi blok
+(`k:'p'|'li'|'h'|'tabel'|'gambar'`; **math LaTeX → run italic rata tengah**; heading level≥4
+dinomori otomatis N.M.K) → `log instr` → `resetKeDraf` → tulis ulang kata-per-kata →
+`genSelesai` → refresh dapus + struktur → status `✓ <label> selesai — Daftar Pustaka diperbarui.`
+Progress bar = **pseudacara** `96·(1−e^(−t/40))` (cap 3–96%). Struktur:
+`GET /:id/structure` → `{bab:[…], format:{…}}`, cache `localStorage.mantra_addin_struktur_<pid>`,
+tombol "+ Tambah sub-bab" & "Pulihkan struktur asli". Label tombol = `t.terisi ? 'Ulangi' : 'Generate'`.
+
+### 12.3 BUG (dilaporkan owner): "▶ Judul bab" Bab II & Bab III tidak mengeluarkan apa pun
+
+Kode handler (`ep(nama)`): `el()` → `genMulai` → `judul{bab:nama, teks:""}` → `genSelesai` →
+status `✓ <nama> disisipkan.` Fakta lapangan: **nol entri `addin.log`** untuk klik tersebut,
+dokumen tidak berubah sama sekali. Tiga cacat struktural:
+
+1. **`teks` tidak pernah diisi** — native wajib meracik judul HANYA dari `bab`
+   ("Bab II Tinjauan Pustaka" → native harus uppercase-sendiri).
+2. **Native tidak mencatat cmd `judul`** — kegagalan total pun tak meninggalkan jejak.
+3. **✓ palsu tanpa verifikasi** — bridge fire-and-forget; "disisipkan" diklaim selalu,
+   kelas bug sama dengan "✓ hijau padahal draf yatim" (§11.2.1) dan "✓ padahal tabel null" (§12.4).
+
+Dugaan penyebab native no-op: isi **1.8 Sistematika Penulisan** (par 203–212 dokumen uji)
+menyebut "BAB I PENDAHULUAN … BAB V PENUTUP" sebagai paragraf Normal 11pt; native mereka yang
+mencari/mencocokkan judul bab di dokumen bisa menganggap "sudah ada" (atau jangkarnya tertutup
+penyebutan itu) lalu batal menyisip. Kemarin (11 Okt) fitur ini bekerja (BAB II terbit, meski
+dengan quirk menyatu placeholder §9.x) karena isi 1.8 belum ada saat itu.
+
+Paritas: tombol **"▶ Judul bab" kita** (`SisipBab`) menyusun judul uppercase + Judul 1 +
+pageBreak sendiri tanpa bergantung `teks` kosong atau pencarian judul lain — dan pada uji Bab I/II
+selalu terverifikasi lewat pertumbuhan dokumen.
+
+### 12.4 Temuan format/perilaku tambahan
+
+- Judul sub: **Judul 2 / TNR 16 / bold / rata kiri / spaceAfter 6 / outline 2** — identik
+  dengan spek kita (§9.4).
+- Sub-sub gagal tulis menyisakan **paragraf kosong bergaya heading** — 4× Judul 4 (11pt) di
+  dalam 2.1, 2× Judul 3 di dalam 2.3 — kosong tapi tetap masuk TOC sebagai entri hantu.
+- `SisipTabel` dua kali (`tabel=1`) selalu `baris=null` → tabel markdown 2.4 tak pernah
+  terbentuk meski status ✓.
+- Dapus diperbarui otomatis tiap sub selesai (`eo(k)` → refresh entri ±12.850 kar).
+- Dugaan penumpukan: blok 1.1 = 17.963 kar (±2.800 kata) setelah dua kali regen — diduga
+  regen kedua MENAMBAH, bukan mengganti (`resetKeDraf` tak menemukan jangkar blok lama).
+
+### 12.5 Implikasi paritas (tambahan)
+
+- Kita unggul di: verifikasi sisip berbasis pertumbuhan dokumen, log bridge lengkap, judul
+  bab mandiri, `bersihSub`+`bersihTeks` (asterisk fix `27c54cf`), anchor hidup per-sub.
+- Layak ditiru (roadmap kita): **bold/italic per-run** (`kata {b,i}`) — sudah tercatat sebagai
+  dukungan italic-nyata.
+- Jangan ditiru: progress bar palsu, ✓ tanpa verifikasi, log sebagian, `teks` parameter mati.
+
 ---
 *Artefak: ekstrak `hasil\app\*.dll`, `laporan-analisis.txt` (PE + metadata .NET),
 `strings-semua.txt` (588 string MantraAddin), `halaman-panel.html`, `chunk-panel.js`,
 `pr210.diff`, log build `cmake-log.txt`/`make-log.txt`; tes langsung 2026-10-11:
 `%TEMP%\opencode\mantra-cover-hasil.docx`, `mantra-panel-screenshot2.png`,
-`mtrstruktur-*.json` (5 struktur), `mtrcover.json`, skrip `mantra-*.ps1`/`uia-*.ps1`.*
+`mtrstruktur-*.json` (5 struktur), `mtrcover.json`, skrip `mantra-*.ps1`/`uia-*.ps1`;
+uji regenerate manual 2026-10-12: `mani-g-snap.ps1` (+`mani-g-snap-awal-*.txt|json`),
+`mani-h-monitor.ps1`/`mani-h-monitor.log`, `mani-i-analisis.ps1`/`mani-i-analisis.log`,
+`mani-j-js.js`/`mani-k-ep.js` + unduhan hanya-baca `mantra-page.js`/`mantra-1188.js`.*
