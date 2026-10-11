@@ -327,6 +327,27 @@ server, bukan JSON) → `JSON.parse` meledak di sisi web → alur `resetKeDraf`/
 terputus di tengah. Tidak ada `try/catch` yang menampilkan status gagal, tidak ada retry,
 tidak ada tanda bahwa dokumen kini berisi draf yatim.
 
+### 11.2.1 Reproduksi "Generate ulang 2.1" (12 Okt 2026) — GAGAL SAMA PERSIS
+
+Retry via panel sebagai user (tombol **Ulangi** 2.1; dokumen `mantra-cover-hasil.docx`,
+kursor di akhir dokumen; sesi panel masih login — localStorage utuh):
+
+| Fase | Hasil |
+|---|---|
+| Backend | API `GET /api/v1/projects` + `/structure` **hidup normal** (10 proyek; struktur tesis 6 sub Bab II + 7 sub Bab III) → bug diisolasi pada endpoint **generate long-form** `landasan_teori`, bukan "server mati total" |
+| Pemetaan panel | 2.1 sudah berstatus **✓ hijau + "Ulangi"** (sisa draf kemarin) — Bab I lain kembali `Generate` (state 1.2–1.8 hilang pasca-kecelakaan Word) |
+| Draf singkat | **SUKSES lagi** — 4 paragraf masuk ±4 dtk (3.422 → 6.599 karakter) |
+| Versi lengkap | **GAGAL KEMBALI sama** di ±112 dtk: `Unexpected token '<', "<!DOCTYPE "...` → bug **sistematis, bukan insiden sesi 11 Okt** |
+| Isi draf | 4 paragraf koheren (±3.130 karakter; sitasi Bandura 1977, Hackman & Oldham 1976, Blau 1964, Herzberg 1959, Locke 1976), **markdown bersih — 0 asterik/hash/pipe bocor** — tapi ditulis **Normal TNR 11** (bukan 12 sesuai format struktur) |
+| Judul bab | Saat sisip di **akhir dokumen**, BAB II ditanam **tanpa paragraf pemisah** → menyatu dengan placeholder "Tidak ditemukan entri tabel gambar." dalam satu paragraf Judul 1 |
+| Panel | 2.1 tetap **✓ hijau + Ulangi** setelah gagal — user melihat "berhasil" padahal hanya draf yatim tersimpan; penanda selesai **tidak memvalidasi hasil versi lengkap** |
+| Simpan | `SaveCopyAs` Word **ERR 0x800A1704** berulang (2×) → fallback `SaveAs2` OK → `mantra-bab2-21.docx` (27.243 byte) |
+
+**Kesimpulan paritas:** kelemahan inti Mantra (draf yatim tanpa penanda gagal — §11.4)
+**masih utuh 1 hari kemudian** — panel tidak mendeteksi/memulihkan kegagalan versi lengkap
+sama sekali. Artefak: skrip `mani-a-buka.ps1`, `mani-b-proyek.ps1`, `mani-b2-peta.ps1`,
+`mani-c-generate.ps1`, `mani-d-hasil.ps1`; bukti layar `mantra-21-retry-error.png`.
+
 ### 11.3 Bug lain yang terlihat
 
 1. **Markdown tidak dibersihkan**: teks sisipan memuat asterisk harfiah
