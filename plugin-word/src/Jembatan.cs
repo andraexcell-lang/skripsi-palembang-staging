@@ -188,8 +188,29 @@ namespace SkripsiPalembang.Addin
             if (string.IsNullOrEmpty(s)) return false;
             string t = s.Trim();
             if (t.Length == 0 || t.Length > 120) return false;
-            // 1.1 / 1.1. / 1.1.1 / A. / 1. / dsb
-            return Regex.IsMatch(t, @"^(?:[A-Z]|\d+(?:\.\d+)*)\.?\s+\S");
+            // 1.1 / 1.1. / 1.1.1 atau "A. Judul Sub" (bila huruf kapital tunggal di awal kata)
+            // Pola sub-bab multi-angka "1.1 Judul"
+            if (Regex.IsMatch(t, @"^\d+\.\d+(?:\.\d+)*\.?\s+\S")) return true;
+            // Pola huruf "A. Judul" (huruf kapital diikuti titik dan spasi)
+            if (Regex.IsMatch(t, @"^[A-Z]\.\s+[A-Z]")) return true;
+            return false;
+        }
+
+        static bool AdalahDaftarBernomor(string s, out float gantungOffset)
+        {
+            gantungOffset = 0;
+            if (string.IsNullOrEmpty(s)) return false;
+            string t = s.TrimStart();
+            // Pola penomoran butir daftar:
+            // "1. ", "2. ", "10. " -> offset ~18 pt
+            // "a. ", "b. ", "a) ", "1) " -> offset ~18 pt
+            // Kecualikan "1.1 ", "1.2.3 " karena itu sub-bab
+            if (Regex.IsMatch(t, @"^(?:\d+\.|\([0-9a-zA-Z]+\)|[a-zA-Z]\.|\d+\))\s+") && !Regex.IsMatch(t, @"^\d+\.\d+"))
+            {
+                gantungOffset = 18f; // hanging indent 18 pt (~0.63 cm)
+                return true;
+            }
+            return false;
         }
 
         static bool AdalahCaptionTabel(string s)
@@ -655,6 +676,18 @@ namespace SkripsiPalembang.Addin
                             pp.Range.ParagraphFormat.LineSpacingRule = WdLineSpacing.wdLineSpaceSingle;
                             pp.Range.ParagraphFormat.SpaceBefore = 0; // Jarak 0 dari tabel
                             pp.Range.ParagraphFormat.SpaceAfter = 6;
+                        }
+                        else
+                        {
+                            // Deteksi daftar bernomor (misal: 1., 2., a., b., dll.):
+                            // Tidak boleh menjorok (LeftIndent awal = 0 cm) dan baris kedua
+                            // wajib rata dengan awal kalimat baris pertama (Hanging Indent).
+                            float hangOffset;
+                            if (AdalahDaftarBernomor(satu, out hangOffset))
+                            {
+                                pp.Range.ParagraphFormat.LeftIndent = hangOffset;
+                                pp.Range.ParagraphFormat.FirstLineIndent = -hangOffset;
+                            }
                         }
                         // Heading non-center rata kiri — justify hanya untuk isi teks.
                         if (heading > 0 && !center) pp.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphLeft;

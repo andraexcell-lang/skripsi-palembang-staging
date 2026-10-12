@@ -287,6 +287,15 @@ namespace UjiKata
                         Oke("sub-bab: first line indent 0cm", pSub.Range.ParagraphFormat.FirstLineIndent == 0, "ind=" + pSub.Range.ParagraphFormat.FirstLineIndent);
                         Paragraph pIsi = doc2.Paragraphs[idxSub + 1];
                         Oke("isi: first line indent 36pt (1.27cm)", pIsi.Range.ParagraphFormat.FirstLineIndent == 36, "ind=" + pIsi.Range.ParagraphFormat.FirstLineIndent);
+
+                        // Uji penomoran daftar bernomor hanging indent
+                        app.Selection.SetRange(doc2.Content.End - 1, doc2.Content.End - 1);
+                        Jembatan.Proses("sisip", Data("posisi", "kursor", "blok", new object[] {
+                            Data("teks", "1. Ini butir pertama yang memiliki kalimat panjang sehingga baris kedua harus rata dengan awal kalimat baris pertama.\n2. Ini butir kedua bernomor.")
+                        }));
+                        int idxDaftar = doc2.Paragraphs.Count - 1;
+                        Paragraph pDaf = doc2.Paragraphs[idxDaftar];
+                        Oke("daftar bernomor: hanging indent", pDaf.Range.ParagraphFormat.FirstLineIndent < 0 && pDaf.Range.ParagraphFormat.LeftIndent > 0, "first=" + pDaf.Range.ParagraphFormat.FirstLineIndent + " left=" + pDaf.Range.ParagraphFormat.LeftIndent);
                     }
                 });
             }
