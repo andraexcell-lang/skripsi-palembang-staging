@@ -175,6 +175,178 @@ namespace SkripsiPalembang.Addin
             }
         }
 
+        // ---------------- tabel dari baris berpipa (format Tridinanti) ----------------
+        // Ground truth: TEMPLATE TESIS.docx Universitas Tridinanti — 9 tabel berjudul
+        // "Tabel X.Y" (data, kerangka, jadwal, kisi-kisi, statistik, deskripsi) semuanya:
+        // border solid 0.5pt hitam (tblBorders single sz=4) di 6 sisi, TNR 12pt,
+        // header tebal + rata tengah + latar #BDD6EE (w:fill eksplisit), padding
+        // kiri/kanan 5.4pt, spasi sel 0/single, lebar penuh 100%. Sel teks panjang
+        // (>20 kar) rata kiri seperti tabel instrumen template.
+        const WdColor WarnaOtomatis = (WdColor)(-16777216);
+        const WdColor WarnaHeaderTabel = (WdColor)15652541; // #BDD6EE
+
+        static bool BarisPipa(string s)
+        {
+            string t = (s ?? "").Trim();
+            return t.Length > 2 && t[0] == '|' && t.LastIndexOf('|') > 0;
+        }
+
+        static List<string> SelDariBaris(string baris)
+        {
+            string t = baris.Trim();
+            if (t.StartsWith("|")) t = t.Substring(1);
+            if (t.EndsWith("|")) t = t.Substring(0, t.Length - 1);
+            List<string> sel = new List<string>();
+            foreach (string c in t.Split('|')) sel.Add(c.Trim());
+            return sel;
+        }
+
+        static bool BarisPemisah(List<string> sel)
+        {
+            if (sel.Count == 0) return false;
+            foreach (string c in sel)
+                if (!Regex.IsMatch(c, @"^:?-{2,}:?$")) return false;
+            return true;
+        }
+
+        // Gaya "Keterangan" = caption paritas TEMPLATE Tridinanti (pStyle Keterangan,
+        // nama internal "caption"): tebal, rata tengah, TNR 12. DAFTAR TABEL memakai
+        // field TOC \t "Keterangan,1" sehingga paragraf ber-gaya ini otomatis terbaca —
+        // tanpa perlu field SEQ per-bab seperti template asli.
+        static void PastikanGayaKeterangan(Document doc)
+        {
+            try { object cek = doc.Styles["Keterangan"]; return; } catch { }
+            try
+            {
+                Style st = doc.Styles.Add("Keterangan", WdStyleType.wdStyleTypeParagraph);
+                st.Font.Name = "Times New Roman";
+                st.Font.Size = 12;
+                st.Font.Bold = -1;
+                st.Font.Color = 0;
+                st.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphCenter;
+                st.ParagraphFormat.SpaceBefore = 0;
+                st.ParagraphFormat.SpaceAfter = 0;
+                st.ParagraphFormat.LineSpacingRule = WdLineSpacing.wdLineSpaceSingle;
+                Util.Log("gaya Keterangan dibuat");
+            }
+            catch (Exception e) { Util.Log("gaya Keterangan gagal: " + e.Message); }
+        }
+
+        // Paragraf tepat SEBELUM posisi tabel (range pos-1 = akhir paragraf sebelumnya).
+        // Bila isinya judul tabel ("Tabel 3.1 ..."), pindahkan ke gaya Keterangan agar
+        // masuk DAFTAR TABEL — paritas caption bawaan template.
+        static void StylerCaptionTabel(Document doc, int posTabel)
+        {
+            if (posTabel <= 0) return;
+            try
+            {
+                Paragraph judul = doc.Range(posTabel - 1, posTabel - 1).Paragraphs[1];
+                if (!Regex.IsMatch(Util.Norm(judul.Range.Text), @"^tabel\s+\d")) return;
+                PastikanGayaKeterangan(doc);
+                object oGaya = "Keterangan";
+                judul.set_Style(ref oGaya);
+                judul.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphCenter;
+                judul.Range.Font.Bold = -1;
+                judul.Range.Font.Color = 0;
+                Util.Log("caption tabel → gaya Keterangan: " + Util.Norm(judul.Range.Text));
+            }
+            catch (Exception e) { Util.Log("caption tabel gagal: " + e.Message); }
+        }
+
+        // Bangun tabel Word dari run baris berpipa di posisi seleksi. true bila tabel
+        // terbentuk (seleksi sudah berpindah ke akhir tabel); false = biarkan panel
+        // memperlakukannya sebagai teks biasa (baris berpipa tunggal / isi kosong).
+        static bool SisipTabelDariPipa(Document doc, Selection sel, List<string> barisPipa)
+        {
+            List<List<string>> rows = new List<List<string>>();
+            int kolom = 0;
+            foreach (string b in barisPipa)
+            {
+                List<string> isi = SelDariBaris(b);
+                if (BarisPemisah(isi)) continue;
+                if (isi.Count > kolom) kolom = isi.Count;
+                rows.Add(isi);
+            }
+            if (rows.Count < 2 || kolom < 2) return false;
+
+            int posJudul = sel.Start;
+            Range tr = doc.Range(sel.Start, sel.Start);
+            Table tbl = doc.Tables.Add(tr, rows.Count, kolom);
+            for (int i = 0; i < rows.Count; i++)
+            {
+                for (int j = 0; j < rows[i].Count; j++)
+                {
+                    if (rows[i][j].Length == 0) continue;
+                    try { tbl.Cell(i + 1, j + 1).Range.Text = rows[i][j]; } catch { }
+                }
+            }
+
+            tbl.Range.Font.Name = "Times New Roman";
+            tbl.Range.Font.Size = 12;
+            tbl.Range.Font.Bold = 0;
+            tbl.Range.Font.Italic = 0;
+            for (int b = -1; b >= -6; b--)
+            {
+                try
+                {
+                    Border brd = tbl.Borders[(WdBorderType)b];
+                    brd.LineStyle = WdLineStyle.wdLineStyleSingle;
+                    brd.LineWidth = WdLineWidth.wdLineWidth050pt;
+                    brd.Color = WarnaOtomatis;
+                }
+                catch { }
+            }
+            try
+            {
+                tbl.LeftPadding = 5.4f;
+                tbl.RightPadding = 5.4f;
+                tbl.TopPadding = 0;
+                tbl.BottomPadding = 0;
+                tbl.Rows.LeftIndent = 0;
+            }
+            catch { }
+            try { tbl.Rows.HeightRule = WdRowHeightRule.wdRowHeightAtLeast; } catch { }
+
+            Row hr = tbl.Rows[1];
+            hr.Range.Font.Bold = -1;
+            hr.Range.Shading.BackgroundPatternColor = WarnaHeaderTabel;
+            foreach (Cell c in hr.Cells)
+            {
+                c.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphCenter;
+                c.Range.ParagraphFormat.SpaceBefore = 0;
+                c.Range.ParagraphFormat.SpaceAfter = 0;
+                c.Range.ParagraphFormat.LineSpacingRule = WdLineSpacing.wdLineSpaceSingle;
+            }
+            for (int i = 2; i <= rows.Count; i++)
+            {
+                for (int j = 1; j <= kolom; j++)
+                {
+                    Cell c;
+                    try { c = tbl.Cell(i, j); } catch { continue; }
+                    string isi = Util.Bersih(c.Range.Text);
+                    c.Range.ParagraphFormat.Alignment = isi.Length <= 20
+                        ? WdParagraphAlignment.wdAlignParagraphCenter
+                        : WdParagraphAlignment.wdAlignParagraphLeft;
+                    c.Range.ParagraphFormat.SpaceBefore = 0;
+                    c.Range.ParagraphFormat.SpaceAfter = 0;
+                    c.Range.ParagraphFormat.LineSpacingRule = WdLineSpacing.wdLineSpaceSingle;
+                }
+            }
+            try
+            {
+                tbl.PreferredWidthType = WdPreferredWidthType.wdPreferredWidthPercent;
+                tbl.PreferredWidth = 100;
+                tbl.AutoFitBehavior(WdAutoFitBehavior.wdAutoFitWindow);
+                tbl.Rows.HeadingFormat = 0;
+            }
+            catch { }
+
+            sel.SetRange(tbl.Range.End, tbl.Range.End);
+            StylerCaptionTabel(doc, posJudul);
+            Util.Log("tabel dibuat: " + rows.Count + " baris x " + kolom + " kolom");
+            return true;
+        }
+
         // Gaya Heading bawaan lewat ENUM, bukan nama teks: nama gaya tergantung
         // bahasa UI Word ("Judul 1" di Indonesia, "Heading 1" di Inggris), sedangkan
         // enum WdBuiltinStyle berlaku sama di semua bahasa. Paragraf ber-gaya Heading
@@ -206,8 +378,11 @@ namespace SkripsiPalembang.Addin
                 string toc = GS(it, "toc", null);
                 if (toc != null)
                 {
+                    // DAFTAR TABEL: TOC \t "Keterangan,1" membaca paragraf ber-gaya
+                    // Keterangan (caption paritas template) — field \c "Table" lama tak
+                    // menemukan apa pun karena caption model teks polos tanpa SEQ.
                     string code = toc == "tabel"
-                        ? " TOC \\c \"Table\" \\o \"1-3\" \\h \\z \\u "
+                        ? " TOC \\t \"Keterangan,1\" \\h \\z "
                         : " TOC \\o \"1-3\" \\h \\z \\u ";
                     Range fr = doc.Range(sel.Start, sel.Start);
                     Field f = fr.Fields.Add(fr, (WdFieldType)WdFieldEmpty, code, true);
@@ -226,25 +401,53 @@ namespace SkripsiPalembang.Addin
                 bool mulaiHalaman = GB(it, "mulaiHalaman", false);
 
                 bool pertamaBaris = true;
+                // Pecah menjadi segmen: run baris berpipa (≥2 baris) → tabel Tridinanti
+                // di posisi kini; sisanya paragraf teks seperti biasa. Baris kosong
+                // tetap paragraf kosong (Struktur teks lama tak berubah).
+                List<List<string>> segmen = new List<List<string>>();
+                List<bool> segTabel = new List<bool>();
+                List<string> kini = new List<string>();
+                bool modeTabel = false;
                 foreach (string b in teks.Split(new char[] { '\n' }))
                 {
                     string satu = b.TrimEnd('\r');
-                    if (satu.Length > 0) sel.TypeText(satu);
-                    sel.TypeParagraph();
-                    Paragraph pp = doc.Range(sel.Start - 1, sel.Start - 1).Paragraphs[1];
-                    if (heading > 0) TerapkanHeading(pp, heading);
-                    FormatParagraf(pp.Range, size, bold, center, hang);
-                    // Heading non-center rata kiri — justify hanya untuk isi teks.
-                    if (heading > 0 && !center) pp.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphLeft;
-                    if (pendingBreak)
+                    bool pipa = BarisPipa(satu);
+                    if (kini.Count == 0) modeTabel = pipa;
+                    else if (pipa != modeTabel)
                     {
-                        pp.Range.ParagraphFormat.PageBreakBefore = -1;
-                        pendingBreak = false;
+                        segmen.Add(kini); segTabel.Add(modeTabel);
+                        kini = new List<string>(); modeTabel = pipa;
                     }
-                    // mulaiHalaman: paragraf pertama item membuka halaman baru (paritas
-                    // Mantra: judul bab selalu diawal halaman); di posisi 0 tak berlaku.
-                    if (mulaiHalaman && pertamaBaris && pp.Range.Start > 0) pp.Range.ParagraphFormat.PageBreakBefore = -1;
-                    pertamaBaris = false;
+                    kini.Add(satu);
+                }
+                if (kini.Count > 0) { segmen.Add(kini); segTabel.Add(modeTabel); }
+
+                for (int si = 0; si < segmen.Count; si++)
+                {
+                    if (segTabel[si] && SisipTabelDariPipa(doc, sel, segmen[si]))
+                    {
+                        pertamaBaris = false;
+                        continue;
+                    }
+                    foreach (string satu in segmen[si])
+                    {
+                        if (satu.Length > 0) sel.TypeText(satu);
+                        sel.TypeParagraph();
+                        Paragraph pp = doc.Range(sel.Start - 1, sel.Start - 1).Paragraphs[1];
+                        if (heading > 0) TerapkanHeading(pp, heading);
+                        FormatParagraf(pp.Range, size, bold, center, hang);
+                        // Heading non-center rata kiri — justify hanya untuk isi teks.
+                        if (heading > 0 && !center) pp.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphLeft;
+                        if (pendingBreak)
+                        {
+                            pp.Range.ParagraphFormat.PageBreakBefore = -1;
+                            pendingBreak = false;
+                        }
+                        // mulaiHalaman: paragraf pertama item membuka halaman baru (paritas
+                        // Mantra: judul bab selalu diawal halaman); di posisi 0 tak berlaku.
+                        if (mulaiHalaman && pertamaBaris && pp.Range.Start > 0) pp.Range.ParagraphFormat.PageBreakBefore = -1;
+                        pertamaBaris = false;
+                    }
                 }
                 if (pageBreak) pendingBreak = true;
             }

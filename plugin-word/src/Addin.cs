@@ -181,6 +181,9 @@ namespace SkripsiPalembang.Addin
                     Microsoft.Office.Core.CustomTaskPane ctp =
                         _ctpFactory.CreateCTP(PanelKontrol.ProgIdCtp, "Skripsi Palembang", kv.Value);
                     Util.Log("CTP dibuat, jendela induk=" + kv.Key);
+                    // Lebar 360 pt (≈12,7 cm) — diset ulang tiap panel dibuka agar
+                    // konsisten (paritas pola Mantra yang hardcode set_Width(360)).
+                    try { ctp.Width = 360; } catch (Exception eW) { Util.Log("set_Width 360 gagal: " + eW.Message); }
                     // Catat hwnd jendela induk agar BukaPanel bisa mendeteksi CTP
                     // yatim (jendela induk sudah tertutup → tak bisa tampil lagi).
                     try { _ctpHwnd = App.ActiveWindow.Hwnd; } catch { _ctpHwnd = 0; }

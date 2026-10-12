@@ -7,7 +7,7 @@ namespace SkripsiPalembang.Addin
     // Utilitas umum: log, normalisasi teks, pencocok judul (port dari taskpane.js)
     internal static class Util
     {
-        public const string Versi = "1.0.0";
+        public const string Versi = "1.1.2";
 
         static string LogDir
         {
