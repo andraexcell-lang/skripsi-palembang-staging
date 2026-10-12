@@ -30,14 +30,13 @@ namespace SkripsiPalembang.Addin
         int _ctpHwnd;                                     // hwnd jendela induk tempat _ctp dibuat
         object _ribbon;
 
-        // Namespace 2009/07 (Office 2010+) — pola yang terbukti tampil di Word
-        // LTSC 2021 (persis seperti kompetitor). Namespace 2006/01 tanpa imageMso
-        // diam-diam ditolak Word: GetCustomUI terpanggil tetapi tab tidak muncul.
+        // Namespace 2009/07 (Office 2010+) — tab TabHome (Beranda / Home).
+        // Letak di samping group Add-in / Pengeditan di tab Beranda (paritas Mantra Riset).
         const string RibbonXmlTeks =
             "<customUI xmlns='http://schemas.microsoft.com/office/2009/07/customui'>" +
             "<ribbon><tabs>" +
-            "<tab id='tabSkripsi' label='Skripsi Palembang'>" +
-            "<group id='grpPanel' label='Skripsi Palembang'>" +
+            "<tab idMso='TabHome'>" +
+            "<group id='grpSkripsiPalembang' label='Skripsi Palembang'>" +
             "<button id='btnBukaPanel' label='Buka Panel' size='large' imageMso='TableInsertDialogWord'" +
             " onAction='BukaPanel'" +
             " screentip='Buka panel Skripsi Palembang'" +
