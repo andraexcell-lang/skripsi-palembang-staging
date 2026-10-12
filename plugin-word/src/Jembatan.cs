@@ -117,6 +117,33 @@ namespace SkripsiPalembang.Addin
                 case "aturHalaman":
                     AturHalamanA4(Doc());
                     return new { ok = true };
+                case "simpanKunci":
+                    try
+                    {
+                        Microsoft.Win32.RegistryKey rk = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\SkripsiPalembang");
+                        if (rk != null)
+                        {
+                            rk.SetValue("ApiKey", GS(data, "key", ""));
+                            rk.SetValue("ApiUrl", GS(data, "api", ""));
+                            rk.Close();
+                        }
+                    }
+                    catch (Exception ex) { Util.Log("simpanKunci err: " + ex.Message); }
+                    return new { ok = true };
+                case "bacaKunci":
+                    string k = "", u = "";
+                    try
+                    {
+                        Microsoft.Win32.RegistryKey rk = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\SkripsiPalembang");
+                        if (rk != null)
+                        {
+                            k = Convert.ToString(rk.GetValue("ApiKey", ""));
+                            u = Convert.ToString(rk.GetValue("ApiUrl", ""));
+                            rk.Close();
+                        }
+                    }
+                    catch (Exception ex) { Util.Log("bacaKunci err: " + ex.Message); }
+                    return new { key = k, api = u };
                 default:
                     throw new Exception("Perintah tidak dikenal: " + cmd);
             }
