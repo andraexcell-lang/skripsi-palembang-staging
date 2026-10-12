@@ -246,8 +246,14 @@ namespace SkripsiPalembang.Addin
                 object oGaya = "Keterangan";
                 judul.set_Style(ref oGaya);
                 judul.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphCenter;
+                judul.Range.ParagraphFormat.SpaceBefore = 0;
+                judul.Range.ParagraphFormat.SpaceAfter = 0;
                 judul.Range.Font.Bold = -1;
                 judul.Range.Font.Color = 0;
+                // "Keterangan" bisa jadi gaya BAWAAN Word (Calibri 9pt) — paksa TNR 12
+                // tetap pada paragraf caption agar paritas template Tridinanti.
+                judul.Range.Font.Name = "Times New Roman";
+                judul.Range.Font.Size = 12;
                 Util.Log("caption tabel → gaya Keterangan: " + Util.Norm(judul.Range.Text));
             }
             catch (Exception e) { Util.Log("caption tabel gagal: " + e.Message); }

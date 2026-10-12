@@ -10,6 +10,10 @@ if (-not (Test-Path $iscc)) { throw 'ISCC.exe (Inno Setup 6) tidak ditemukan' }
 & $iscc (Join-Path $root 'installer\Setup.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Kompilasi installer gagal' }
 
-$exe = Join-Path $root 'build\SkripsiPalembangSetup-1.0.0.exe'
+# Versi diambil dari Setup.iss (#define Versi) agar tak ada hardcode yang ketinggalan.
+$iss = Get-Content (Join-Path $root 'installer\Setup.iss') -Raw
+if ($iss -notmatch '#define Versi\s+"([^"]+)"') { throw 'Versi tidak ditemukan di Setup.iss' }
+$v = $Matches[1]
+$exe = Join-Path $root ('build\SkripsiPalembangSetup-' + $v + '.exe')
 if (-not (Test-Path $exe)) { throw 'Hasil installer tidak ditemukan' }
 Write-Output ('OK: ' + $exe)
