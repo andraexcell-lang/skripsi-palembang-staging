@@ -5,7 +5,7 @@
 ; Build:  powershell -File ..\build-installer.ps1  (menjalankan build.ps1 lalu ISCC)
 
 #define Nama "Skripsi Palembang untuk Word"
-#define Versi "1.1.2"
+#define Versi "1.2.0"
 #define GuidAddin "{6F9B2E7A-1C4D-4A85-9E3F-7B2D8C5A0146}"
 #define ProgId "SkripsiPalembang.WordAddin"
 #define Kelas "SkripsiPalembang.Addin.Koneksi"

@@ -133,8 +133,8 @@ namespace UjiKata
                     if (idx2 > 0)
                     {
                         Range hp = doc1.Paragraphs[idx2].Range;
-                        Oke("sisipSub: judul baru Heading-2 16pt",
-                            hp.Font.Bold == -1 && hp.Font.Size == 16
+                        Oke("sisipSub: judul baru Heading-2 12pt",
+                            hp.Font.Bold == -1 && hp.Font.Size == 12
                             && hp.ParagraphFormat.OutlineLevel == WdOutlineLevel.wdOutlineLevel2,
                             "bold=" + hp.Font.Bold + " size=" + hp.Font.Size + " outline=" + hp.ParagraphFormat.OutlineLevel);
                     }
@@ -226,6 +226,42 @@ namespace UjiKata
                     HeaderFooter ft = doc1.Sections[1].Footers[WdHeaderFooterIndex.wdHeaderFooterPrimary];
                     Oke("nomorHalaman romawi: field PAGE di footer", ft.Range.Fields.Count >= 1,
                         "fields=" + ft.Range.Fields.Count);
+                });
+
+                // ---- J. uji format halaman & tabel ----
+                Coba("formatHalamanDanTabel", delegate
+                {
+                    doc2.Activate();
+                    Jembatan.Proses("aturHalaman", new Dictionary<string, object>());
+                    PageSetup ps = doc2.PageSetup;
+                    Oke("aturHalaman: A4 & margin 4-4-3-3",
+                        ps.PaperSize == WdPaperSize.wdPaperA4 &&
+                        Math.Abs(ps.TopMargin - 113.39f) < 1.0f &&
+                        Math.Abs(ps.LeftMargin - 113.39f) < 1.0f &&
+                        Math.Abs(ps.BottomMargin - 85.04f) < 1.0f &&
+                        Math.Abs(ps.RightMargin - 85.04f) < 1.0f,
+                        "top=" + ps.TopMargin + " left=" + ps.LeftMargin + " bottom=" + ps.BottomMargin + " right=" + ps.RightMargin);
+
+                    // Sisipkan tabel dan baris sumber
+                    app.Selection.SetRange(doc2.Content.End - 1, doc2.Content.End - 1);
+                    Jembatan.Proses("sisip", Data("posisi", "kursor", "blok", new object[] {
+                        Data("teks", "Tabel 1.1 Sampel Data", "center", true, "bold", true, "size", 12),
+                        Data("teks", "| No | Nama | Nilai |\n|---|---|---|\n| 1 | Budi | 90 |\n| 2 | Siti | 95 |"),
+                        Data("teks", "Sumber: BPS (2026)")
+                    }));
+                    Table tbl = doc2.Tables[1];
+                    Oke("tabel: ukuran sel 11pt", tbl.Range.Font.Size == 11, "size=" + tbl.Range.Font.Size);
+                    Oke("tabel: border solid 0.5pt", tbl.Borders[WdBorderType.wdBorderTop].LineWidth == WdLineWidth.wdLineWidth050pt, "lw=" + tbl.Borders[WdBorderType.wdBorderTop].LineWidth);
+
+                    int cnt = doc2.Paragraphs.Count;
+                    string strSumber = "";
+                    Paragraph pSumber = null;
+                    for (int p = cnt; p >= 1; p--)
+                    {
+                        string txt = Util.Bersih(doc2.Paragraphs[p].Range.Text);
+                        if (txt.Contains("Sumber:")) { pSumber = doc2.Paragraphs[p]; strSumber = txt; break; }
+                    }
+                    Oke("sumber: font 10pt", pSumber != null && pSumber.Range.Font.Size == 10, "p=" + (pSumber == null ? "null" : pSumber.Range.Font.Size.ToString()) + " txt=" + strSumber);
                 });
             }
             catch (Exception e) { Oke("harness", false, e.ToString()); }

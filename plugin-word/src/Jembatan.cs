@@ -114,6 +114,9 @@ namespace SkripsiPalembang.Addin
                 case "gantiSeleksi":
                     App().Selection.Range.Text = GS(data, "teks", "");
                     return new { ok = true };
+                case "aturHalaman":
+                    AturHalamanA4(Doc());
+                    return new { ok = true };
                 default:
                     throw new Exception("Perintah tidak dikenal: " + cmd);
             }
@@ -159,19 +162,52 @@ namespace SkripsiPalembang.Addin
 
         // ---------------- engine sisip ----------------
 
+        // Atur Halaman & Margin standar skripsi/tesis (A4, 4-4-3-3 cm).
+        // 1 cm = 72 / 2.54 = 28.3464567 pt.
+        // Top = 4 cm (113.39 pt), Left = 4 cm (113.39 pt), Bottom = 3 cm (85.04 pt), Right = 3 cm (85.04 pt).
+        internal static void AturHalamanA4(Document doc)
+        {
+            try
+            {
+                PageSetup ps = doc.PageSetup;
+                ps.PaperSize = WdPaperSize.wdPaperA4;
+                ps.TopMargin = 113.39f;      // 4 cm
+                ps.LeftMargin = 113.39f;     // 4 cm
+                ps.BottomMargin = 85.04f;    // 3 cm
+                ps.RightMargin = 85.04f;     // 3 cm
+                Util.Log("PageSetup diatur ke A4 (4-4-3-3 cm)");
+            }
+            catch (Exception e)
+            {
+                Util.Log("AturHalamanA4 gagal: " + e.Message);
+            }
+        }
+
         static void FormatParagraf(Range pp, int size, bool bold, bool center, bool hang)
         {
             pp.Font.Name = "Times New Roman";
             pp.Font.Size = size;
             pp.Font.Bold = bold ? -1 : 0;
+            pp.Font.Color = WarnaOtomatis;
             pp.ParagraphFormat.Alignment = center
                 ? WdParagraphAlignment.wdAlignParagraphCenter
                 : WdParagraphAlignment.wdAlignParagraphJustify;
+            pp.ParagraphFormat.SpaceBefore = 0;
             pp.ParagraphFormat.SpaceAfter = 0;
+            pp.ParagraphFormat.LineSpacingRule = WdLineSpacing.wdLineSpaceDouble; // Tepat 2 spasi
             if (hang)
             {
                 pp.ParagraphFormat.LeftIndent = 36;   // 720 twips = 36 pt
                 pp.ParagraphFormat.FirstLineIndent = -36;
+            }
+            else if (!center)
+            {
+                // Setiap awal paragraf isi menjorok ke dalam 1,27 cm (0.5 inci = 36 pt)
+                pp.ParagraphFormat.FirstLineIndent = 36;
+            }
+            else
+            {
+                pp.ParagraphFormat.FirstLineIndent = 0;
             }
         }
 
@@ -288,9 +324,10 @@ namespace SkripsiPalembang.Addin
             }
 
             tbl.Range.Font.Name = "Times New Roman";
-            tbl.Range.Font.Size = 12;
+            tbl.Range.Font.Size = 11;
             tbl.Range.Font.Bold = 0;
             tbl.Range.Font.Italic = 0;
+            tbl.Range.Font.Color = WarnaOtomatis;
             for (int b = -1; b >= -6; b--)
             {
                 try
@@ -366,7 +403,16 @@ namespace SkripsiPalembang.Addin
             object o = gaya;
             try { p.set_Style(ref o); } catch { }
             // Heading bawaan bisa berwarna biru (tema Office) — paksa hitam.
-            try { p.Range.Font.Color = 0; } catch { }
+            try { p.Range.Font.Color = WarnaOtomatis; } catch { }
+            try { p.Range.Font.Name = "Times New Roman"; } catch { }
+            try
+            {
+                p.Range.ParagraphFormat.SpaceBefore = 12; // 12 pt
+                p.Range.ParagraphFormat.SpaceAfter = 6;   // 6 pt
+                p.Range.ParagraphFormat.LineSpacingRule = WdLineSpacing.wdLineSpaceSingle;
+                p.Range.ParagraphFormat.FirstLineIndent = 0;
+            }
+            catch { }
         }
 
         // Sisipkan daftar item di posisi pos (0 = awal dokumen):
@@ -442,6 +488,16 @@ namespace SkripsiPalembang.Addin
                         Paragraph pp = doc.Range(sel.Start - 1, sel.Start - 1).Paragraphs[1];
                         if (heading > 0) TerapkanHeading(pp, heading);
                         FormatParagraf(pp.Range, size, bold, center, hang);
+                        // Cek apakah ini baris Keterangan Sumber tabel: "Sumber: ..."
+                        if (Regex.IsMatch(Util.Norm(satu), @"^sumber\s*:"))
+                        {
+                            pp.Range.Font.Size = 10;
+                            pp.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphLeft;
+                            pp.Range.ParagraphFormat.FirstLineIndent = 0;
+                            pp.Range.ParagraphFormat.LineSpacingRule = WdLineSpacing.wdLineSpaceSingle;
+                            pp.Range.ParagraphFormat.SpaceBefore = 3;
+                            pp.Range.ParagraphFormat.SpaceAfter = 6;
+                        }
                         // Heading non-center rata kiri — justify hanya untuk isi teks.
                         if (heading > 0 && !center) pp.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphLeft;
                         if (pendingBreak)
@@ -480,13 +536,13 @@ namespace SkripsiPalembang.Addin
                 SisipBlok(doc, pos, blok);
                 return new { cara = "setelah-judul" };
             }
-            // Paritas Mantra: judul sub-bab yang belum ada = Heading 2 (Judul 2) 16pt
+            // Paritas Mantra: judul sub-bab yang belum ada = Heading 2 (Judul 2) 12pt
             // tebal — otomatis jadi entri DAFTAR ISI (level 2).
             Dictionary<string, object> kepala = new Dictionary<string, object>();
             kepala["teks"] = judul;
             kepala["heading"] = 2;
             kepala["bold"] = true;
-            kepala["size"] = 16;
+            kepala["size"] = 12;
             List<Dictionary<string, object>> gabung = new List<Dictionary<string, object>>();
             gabung.Add(kepala);
             gabung.AddRange(blok);

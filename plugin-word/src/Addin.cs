@@ -41,6 +41,10 @@ namespace SkripsiPalembang.Addin
             " onAction='BukaPanel'" +
             " screentip='Buka panel Skripsi Palembang'" +
             " supertip='Tulis sub-bab, sampul, daftar isi, dan daftar pustaka langsung di dokumen.' />" +
+            "<button id='btnAturHalaman' label='Atur Halaman' size='large' imageMso='PageSetupPageDialog'" +
+            " onAction='AturHalaman'" +
+            " screentip='Format Halaman A4 (4-4-3-3 cm)'" +
+            " supertip='Mengatur ukuran kertas A4 dan margin Atas 4cm, Kiri 4cm, Bawah 3cm, Kanan 3cm.' />" +
             "<button id='btnUjiSisip' label='Uji Sisip' size='large' imageMso='PasteTextOnly'" +
             " onAction='UjiSisip'" +
             " screentip='Sisip teks uji'" +
@@ -191,6 +195,25 @@ namespace SkripsiPalembang.Addin
                 catch (Exception e) { Util.Log("CreateCTP induk=" + kv.Key + " gagal: " + e.Message); }
             }
             return null;
+        }
+
+        public void AturHalaman(object control)
+        {
+            try
+            {
+                if (App == null || App.Documents.Count == 0)
+                {
+                    MessageBox.Show("Buka atau buat dokumen Word dulu.", "Skripsi Palembang");
+                    return;
+                }
+                Jembatan.AturHalamanA4(App.ActiveDocument);
+                MessageBox.Show("Halaman berhasil diatur ke ukuran A4 dengan margin 4-4-3-3 cm.", "Skripsi Palembang");
+            }
+            catch (Exception e)
+            {
+                Util.Log("AturHalaman: " + e.Message);
+                MessageBox.Show("Gagal mengatur halaman: " + e.Message, "Skripsi Palembang");
+            }
         }
 
         public void UjiSisip(object control)
