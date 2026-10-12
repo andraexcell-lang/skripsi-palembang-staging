@@ -183,6 +183,89 @@ namespace SkripsiPalembang.Addin
             }
         }
 
+        static bool AdalahJudulSubBab(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            string t = s.Trim();
+            if (t.Length == 0 || t.Length > 120) return false;
+            // 1.1 / 1.1. / 1.1.1 / A. / 1. / dsb
+            return Regex.IsMatch(t, @"^(?:[A-Z]|\d+(?:\.\d+)*)\.?\s+\S");
+        }
+
+        static bool AdalahCaptionTabel(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            return Regex.IsMatch(Util.Norm(s), @"^tabel\s+\d");
+        }
+
+        static int CariBabTerakhirSebelum(Document doc, int pos)
+        {
+            try
+            {
+                int n = doc.Paragraphs.Count;
+                int idx = 1;
+                // cari paragraf yang memuat pos
+                for (int i = 1; i <= n; i++)
+                {
+                    if (doc.Paragraphs[i].Range.Start <= pos) idx = i;
+                    else break;
+                }
+                for (int i = idx; i >= 1; i--)
+                {
+                    string txt = Util.Norm(TeksParagraf(doc, i));
+                    Match m = Regex.Match(txt, @"^bab\s+([ivx]+|\d+)");
+                    if (m.Success)
+                    {
+                        string val = m.Groups[1].Value;
+                        int num;
+                        if (int.TryParse(val, out num)) return num;
+                        int r = RomawiKeAngka(val);
+                        if (r > 0) return r;
+                    }
+                }
+            }
+            catch { }
+            return 1;
+        }
+
+        static int RomawiKeAngka(string r)
+        {
+            if (string.IsNullOrEmpty(r)) return 0;
+            string s = r.Trim().ToLowerInvariant();
+            if (s == "i") return 1;
+            if (s == "ii") return 2;
+            if (s == "iii") return 3;
+            if (s == "iv") return 4;
+            if (s == "v") return 5;
+            if (s == "vi") return 6;
+            if (s == "vii") return 7;
+            if (s == "viii") return 8;
+            if (s == "ix") return 9;
+            if (s == "x") return 10;
+            return 0;
+        }
+
+        static int HitungTabelBabSebelum(Document doc, int pos, int bab)
+        {
+            int count = 0;
+            try
+            {
+                int n = doc.Paragraphs.Count;
+                for (int i = 1; i <= n; i++)
+                {
+                    Paragraph p = doc.Paragraphs[i];
+                    if (p.Range.Start >= pos) break;
+                    string t = Util.Norm(p.Range.Text);
+                    if (Regex.IsMatch(t, @"^tabel\s+" + bab + @"\.\d+"))
+                    {
+                        count++;
+                    }
+                }
+            }
+            catch { }
+            return count;
+        }
+
         static void FormatParagraf(Range pp, int size, bool bold, bool center, bool hang)
         {
             pp.Font.Name = "Times New Roman";
@@ -311,7 +394,49 @@ namespace SkripsiPalembang.Addin
             }
             if (rows.Count < 2 || kolom < 2) return false;
 
+            // Sebelum tabel disisipkan: pastikan ada judul tabel ("Tabel X.Y Judul Tabel").
+            // Bila paragraf sebelum tabel belum memiliki judul tabel, generate otomatis
+            // nomor tabel sesuai Bab (misal: "Tabel 1.1") dengan format tebal rata tengah (TNR 12).
             int posJudul = sel.Start;
+            try
+            {
+                bool sudahAdaJudul = false;
+                if (posJudul > 0)
+                {
+                    Paragraph pSebelum = doc.Range(posJudul - 1, posJudul - 1).Paragraphs[1];
+                    string tSeb = Util.Bersih(pSebelum.Range.Text);
+                    if (AdalahCaptionTabel(tSeb)) sudahAdaJudul = true;
+                }
+                if (!sudahAdaJudul)
+                {
+                    int bab = CariBabTerakhirSebelum(doc, posJudul);
+                    int noTabel = HitungTabelBabSebelum(doc, posJudul, bab) + 1;
+                    string headerDesc = "";
+                    if (rows.Count > 0 && rows[0].Count > 0)
+                    {
+                        headerDesc = string.Join(" / ", rows[0].ToArray());
+                    }
+                    string capBaru = "Tabel " + bab + "." + noTabel + (headerDesc.Length > 0 ? " " + headerDesc : "");
+                    sel.TypeText(capBaru);
+                    sel.TypeParagraph();
+                    Paragraph pBaru = doc.Range(sel.Start - 1, sel.Start - 1).Paragraphs[1];
+                    PastikanGayaKeterangan(doc);
+                    object oG = "Keterangan";
+                    pBaru.set_Style(ref oG);
+                    pBaru.Range.Font.Name = "Times New Roman";
+                    pBaru.Range.Font.Size = 12;
+                    pBaru.Range.Font.Bold = -1;
+                    pBaru.Range.Font.Color = 0;
+                    pBaru.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphCenter;
+                    pBaru.Range.ParagraphFormat.SpaceBefore = 6;
+                    pBaru.Range.ParagraphFormat.SpaceAfter = 0;
+                    pBaru.Range.ParagraphFormat.LineSpacingRule = WdLineSpacing.wdLineSpaceSingle;
+                    pBaru.Range.ParagraphFormat.FirstLineIndent = 0;
+                    posJudul = sel.Start;
+                }
+            }
+            catch (Exception ex) { Util.Log("SisipCaptionTabelOtomatis: " + ex.Message); }
+
             Range tr = doc.Range(sel.Start, sel.Start);
             Table tbl = doc.Tables.Add(tr, rows.Count, kolom);
             for (int i = 0; i < rows.Count; i++)
@@ -481,21 +606,54 @@ namespace SkripsiPalembang.Addin
                         pertamaBaris = false;
                         continue;
                     }
-                    foreach (string satu in segmen[si])
+                    foreach (string rawSatu in segmen[si])
                     {
+                        string satu = (rawSatu ?? "").TrimEnd('\r', '\n');
+                        // Bersihkan spasi kosong antar paragraf (tidak boleh ada baris kosong tambahan)
+                        if (string.IsNullOrEmpty(satu.Trim()) && !pageBreak) continue;
+
                         if (satu.Length > 0) sel.TypeText(satu);
                         sel.TypeParagraph();
                         Paragraph pp = doc.Range(sel.Start - 1, sel.Start - 1).Paragraphs[1];
                         if (heading > 0) TerapkanHeading(pp, heading);
                         FormatParagraf(pp.Range, size, bold, center, hang);
+                        
+                        // Deteksi Judul Sub-Bab dalam teks (misal: "1.1 Latar Belakang"):
+                        // Wajib FirstLineIndent = 0 cm (tidak menjorok ke dalam), Bold, Left.
+                        if (AdalahJudulSubBab(satu))
+                        {
+                            pp.Range.Font.Bold = -1;
+                            pp.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphLeft;
+                            pp.Range.ParagraphFormat.FirstLineIndent = 0;
+                            pp.Range.ParagraphFormat.SpaceBefore = 12;
+                            pp.Range.ParagraphFormat.SpaceAfter = 6;
+                            pp.Range.ParagraphFormat.LineSpacingRule = WdLineSpacing.wdLineSpaceSingle;
+                        }
+                        // Deteksi Judul Tabel dalam teks:
+                        else if (AdalahCaptionTabel(satu))
+                        {
+                            PastikanGayaKeterangan(doc);
+                            object oG = "Keterangan";
+                            pp.set_Style(ref oG);
+                            pp.Range.Font.Name = "Times New Roman";
+                            pp.Range.Font.Size = 12;
+                            pp.Range.Font.Bold = -1;
+                            pp.Range.Font.Color = 0;
+                            pp.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphCenter;
+                            pp.Range.ParagraphFormat.SpaceBefore = 6;
+                            pp.Range.ParagraphFormat.SpaceAfter = 0;
+                            pp.Range.ParagraphFormat.LineSpacingRule = WdLineSpacing.wdLineSpaceSingle;
+                            pp.Range.ParagraphFormat.FirstLineIndent = 0;
+                        }
                         // Cek apakah ini baris Keterangan Sumber tabel: "Sumber: ..."
-                        if (Regex.IsMatch(Util.Norm(satu), @"^sumber\s*:"))
+                        // Wajib jarak antar tabel dan sumber tabel = 0 pt.
+                        else if (Regex.IsMatch(Util.Norm(satu), @"^sumber\s*:"))
                         {
                             pp.Range.Font.Size = 10;
                             pp.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphLeft;
                             pp.Range.ParagraphFormat.FirstLineIndent = 0;
                             pp.Range.ParagraphFormat.LineSpacingRule = WdLineSpacing.wdLineSpaceSingle;
-                            pp.Range.ParagraphFormat.SpaceBefore = 3;
+                            pp.Range.ParagraphFormat.SpaceBefore = 0; // Jarak 0 dari tabel
                             pp.Range.ParagraphFormat.SpaceAfter = 6;
                         }
                         // Heading non-center rata kiri — justify hanya untuk isi teks.

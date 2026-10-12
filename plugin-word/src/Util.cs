@@ -7,7 +7,7 @@ namespace SkripsiPalembang.Addin
     // Utilitas umum: log, normalisasi teks, pencocok judul (port dari taskpane.js)
     internal static class Util
     {
-        public const string Versi = "1.2.0";
+        public const string Versi = "1.2.1";
 
         static string LogDir
         {
@@ -53,7 +53,7 @@ namespace SkripsiPalembang.Addin
             if (tt.EndsWith(ll, StringComparison.Ordinal))
             {
                 string pre = tt.Substring(0, tt.Length - ll.Length).Trim();
-                if (pre.Length > 0 && Regex.IsMatch(pre, @"^[\d.()\s-]+$")) return true;
+                if (pre.Length > 0 && (Regex.IsMatch(pre, @"^[\d.()\s-]+$") || Regex.IsMatch(pre, @"^bab\s+([ivx]+|\d+)\s*$"))) return true;
             }
             return false;
         }

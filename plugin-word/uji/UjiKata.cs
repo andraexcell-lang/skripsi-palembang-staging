@@ -262,6 +262,32 @@ namespace UjiKata
                         if (txt.Contains("Sumber:")) { pSumber = doc2.Paragraphs[p]; strSumber = txt; break; }
                     }
                     Oke("sumber: font 10pt", pSumber != null && pSumber.Range.Font.Size == 10, "p=" + (pSumber == null ? "null" : pSumber.Range.Font.Size.ToString()) + " txt=" + strSumber);
+                    Oke("sumber: spaceBefore 0pt", pSumber != null && pSumber.Range.ParagraphFormat.SpaceBefore == 0, "sb=" + (pSumber == null ? "null" : pSumber.Range.ParagraphFormat.SpaceBefore.ToString()));
+
+                    // Uji tata letak Bab dua baris & deteksi sub-bab first line indent = 0
+                    app.Selection.SetRange(doc2.Content.End - 1, doc2.Content.End - 1);
+                    Jembatan.Proses("sisip", Data("posisi", "kursor", "blok", new object[] {
+                        Data("teks", "BAB I\vPENDAHULUAN", "center", true, "bold", true, "size", 14, "heading", 1),
+                        Data("teks", "1.1 Latar Belakang Masalah\n\nIni adalah paragraf isi pertama yang harus menjorok ke dalam.\n\nIni adalah paragraf isi kedua tanpa baris kosong pemisah.")
+                    }));
+
+                    int idxBab = Jembatan.CariJudul(doc2, "PENDAHULUAN");
+                    Oke("bab: ditemukan", idxBab > 0, "idx=" + idxBab);
+                    if (idxBab > 0)
+                    {
+                        Paragraph pB = doc2.Paragraphs[idxBab];
+                        Oke("bab: teks memuat BAB I dan PENDAHULUAN", pB.Range.Text.Contains("BAB I") && pB.Range.Text.Contains("PENDAHULUAN"), "txt=" + pB.Range.Text);
+                    }
+
+                    int idxSub = Jembatan.CariJudul(doc2, "Latar Belakang Masalah");
+                    Oke("sub-bab: ditemukan", idxSub > 0, "idx=" + idxSub);
+                    if (idxSub > 0)
+                    {
+                        Paragraph pSub = doc2.Paragraphs[idxSub];
+                        Oke("sub-bab: first line indent 0cm", pSub.Range.ParagraphFormat.FirstLineIndent == 0, "ind=" + pSub.Range.ParagraphFormat.FirstLineIndent);
+                        Paragraph pIsi = doc2.Paragraphs[idxSub + 1];
+                        Oke("isi: first line indent 36pt (1.27cm)", pIsi.Range.ParagraphFormat.FirstLineIndent == 36, "ind=" + pIsi.Range.ParagraphFormat.FirstLineIndent);
+                    }
                 });
             }
             catch (Exception e) { Oke("harness", false, e.ToString()); }
