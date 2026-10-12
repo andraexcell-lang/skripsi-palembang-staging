@@ -243,7 +243,15 @@ namespace SkripsiPalembang.Addin
         static bool AdalahCaptionTabel(string s)
         {
             if (string.IsNullOrEmpty(s)) return false;
-            return Regex.IsMatch(Util.Norm(s), @"^tabel\s+\d");
+            string t = s.Trim().Trim('*', '_', '`', '#').Trim();
+            return Regex.IsMatch(Util.Norm(t), @"^tabel\s+\d");
+        }
+
+        static bool AdalahSumberTabel(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            string t = s.Trim().Trim('*', '_', '`', '#').Trim();
+            return Regex.IsMatch(t, @"^(?:sumber|source)\s*[:：]", RegexOptions.IgnoreCase);
         }
 
         static int CariBabTerakhirSebelum(Document doc, int pos)
@@ -559,6 +567,38 @@ namespace SkripsiPalembang.Addin
 
             sel.SetRange(tbl.Range.End, tbl.Range.End);
             StylerCaptionTabel(doc, posJudul);
+
+            // Periksa apakah baris berikutnya dalam teks adalah keterangan sumber ("Sumber: ...").
+            // Bila AI tidak menghasilkan baris sumber (atau lupa), kita sediakan baris sumber default
+            // agar dokumen skripsi selalu memiliki keterangan sumber tepat di bawah tabel.
+            try
+            {
+                // Cek apakah paragraf berikutnya sudah merupakan sumber
+                bool adaSumberBerikutnya = false;
+                if (sel.Start < doc.Content.End)
+                {
+                    Paragraph pNext = doc.Range(sel.Start, sel.Start).Paragraphs[1];
+                    string tNext = Util.Bersih(pNext.Range.Text);
+                    if (AdalahSumberTabel(tNext)) adaSumberBerikutnya = true;
+                }
+                if (!adaSumberBerikutnya)
+                {
+                    // Sisipkan baris Sumber otomatis jika tidak ada sumber eksplisit
+                    string tahunSekarang = DateTime.Now.Year.ToString();
+                    sel.TypeText("Sumber: Data Olahan Peneliti, " + tahunSekarang);
+                    sel.TypeParagraph();
+                    Paragraph pSumber = doc.Range(sel.Start - 1, sel.Start - 1).Paragraphs[1];
+                    pSumber.Range.Font.Name = "Times New Roman";
+                    pSumber.Range.Font.Size = 10;
+                    pSumber.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphLeft;
+                    pSumber.Range.ParagraphFormat.FirstLineIndent = 0;
+                    pSumber.Range.ParagraphFormat.LineSpacingRule = WdLineSpacing.wdLineSpaceSingle;
+                    pSumber.Range.ParagraphFormat.SpaceBefore = 0;
+                    pSumber.Range.ParagraphFormat.SpaceAfter = 6;
+                }
+            }
+            catch { }
+
             Util.Log("tabel dibuat: " + rows.Count + " baris x " + kolom + " kolom");
             return true;
         }
@@ -695,7 +735,7 @@ namespace SkripsiPalembang.Addin
                         }
                         // Cek apakah ini baris Keterangan Sumber tabel: "Sumber: ..."
                         // Wajib jarak antar tabel dan sumber tabel = 0 pt.
-                        else if (Regex.IsMatch(Util.Norm(satu), @"^sumber\s*:"))
+                        else if (AdalahSumberTabel(satu))
                         {
                             pp.Range.Font.Size = 10;
                             pp.Range.ParagraphFormat.Alignment = WdParagraphAlignment.wdAlignParagraphLeft;
