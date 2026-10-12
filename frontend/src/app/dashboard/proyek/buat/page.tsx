@@ -31,7 +31,6 @@ export default function BuatSkripsiPage() {
   const [kampus, setKampus] = useState('');
   const [jurusan, setJurusan] = useState('');
   const [fakultas, setFakultas] = useState('');
-  const [konsentrasi, setKonsentrasi] = useState('');
   const [logo, setLogo] = useState('');
   const [gaya, setGaya] = useState('APA 7th');
   const [bahasa, setBahasa] = useState('Indonesia');
@@ -51,7 +50,24 @@ export default function BuatSkripsiPage() {
   const [konfirmasi, setKonfirmasi] = useState(false);
   const router = useRouter();
 
-  const JENIS_LABEL: Record<string, string> = { skripsi: 'Skripsi (S1)', tesis: 'Tesis (S2)', disertasi: 'Disertasi (S3)', artikel: 'Ubah Skripsi → Artikel' };
+  const JENIS_LABEL: Record<string, string> = {
+    skripsi: 'Skripsi (S1)',
+    tesis: 'Tesis (S2)',
+    tesis_tridinanti: 'Tesis Magister Manajemen (Tridinanti / PLS-SEM)',
+    disertasi: 'Disertasi (S3)',
+    artikel: 'Ubah Skripsi → Artikel',
+  };
+
+  function pilihJenis(v: string) {
+    setJenis(v);
+    if (v === 'tesis_tridinanti') {
+      setMetode('Kuantitatif');
+      if (!kampus) setKampus('Universitas Tridinanti');
+      if (!jurusan) setJurusan('Magister Manajemen');
+      if (!fakultas) setFakultas('Pascasarjana');
+    }
+  }
+
   const ringkas = (): [string, string][] => {
     const scopes = [scopeSinta ? 'Sinta' : '', scopeScopus ? 'Scopus' : ''].filter(Boolean);
     const sumber = [scopeUmum ? 'Umum' : '', ...scopes].join(' + ') || 'Umum';
@@ -74,7 +90,9 @@ export default function BuatSkripsiPage() {
   useEffect(() => {
     try {
       const j = new URLSearchParams(window.location.search).get('jenis');
-      if (j === 'tesis' || j === 'disertasi' || j === 'skripsi') setJenis(j);
+      if (j === 'tesis' || j === 'disertasi' || j === 'skripsi' || j === 'tesis_tridinanti') {
+        pilihJenis(j);
+      }
     } catch { /* abaikan */ }
   }, []);
 
@@ -130,7 +148,7 @@ export default function BuatSkripsiPage() {
       if (scopeScopus) scopes.push('scopus');
       const r = await apiPost('/api/projects', {
         judul, jenis, metode, tahap,
-        identitas: { nama, nim, kampus, jurusan, fakultas, konsentrasi, logo },
+        identitas: { nama, nim, kampus, jurusan, fakultas, logo },
         citation_style: gaya, language: bahasa,
         min_year: tahun ? parseInt(tahun, 10) : null,
         ref_origin: asal, ref_scope: scopes.join(',') || 'umum', initial_data: dataAwal,
@@ -177,13 +195,19 @@ export default function BuatSkripsiPage() {
           <div>
             <label className="font-bold text-text-primary text-sm block mb-2">Jenis penelitian</label>
             <div className="grid grid-cols-2 gap-3">
-              {[['skripsi', 'Skripsi (S1)'], ['tesis', 'Tesis (S2)'], ['disertasi', 'Disertasi (S3)'], ['artikel', 'Ubah Skripsi → Artikel']].map(([v, l]) => (
-                <div key={v} onClick={() => setJenis(v)} className={`border rounded-lg p-3 flex items-center gap-3 cursor-pointer ${jenis === v ? 'border-2 border-brand-primary bg-brand-primary/10' : 'border-border-strong bg-bg-base'}`}>
+              {[
+                ['skripsi', 'Skripsi (S1)'],
+                ['tesis', 'Tesis (S2)'],
+                ['tesis_tridinanti', 'Tesis MM (Tridinanti / PLS-SEM)'],
+                ['disertasi', 'Disertasi (S3)'],
+                ['artikel', 'Ubah Skripsi → Artikel'],
+              ].map(([v, l]) => (
+                <div key={v} onClick={() => pilihJenis(v)} className={`border rounded-lg p-3 flex items-center gap-3 cursor-pointer ${jenis === v ? 'border-2 border-brand-primary bg-brand-primary/10' : 'border-border-strong bg-bg-base'}`}>
                   <span className="text-sm text-text-primary">{l}</span>
                 </div>
               ))}
             </div>
-            <p className="text-[11px] text-text-muted mt-2">Tesis (S2) & Disertasi (S3) tersedia di paket Profesor.</p>
+            <p className="text-[11px] text-text-muted mt-2">Tesis (S2), Tesis Tridinanti & Disertasi (S3) tersedia di paket Profesor.</p>
           </div>
           <div>
             <label className="font-bold text-text-primary text-sm block mb-2">Metode penelitian</label>
@@ -239,10 +263,6 @@ export default function BuatSkripsiPage() {
             <div>
               <label className="text-xs font-bold text-text-primary block mb-1">Fakultas</label>
               <input value={fakultas} onChange={(e) => setFakultas(e.target.value)} placeholder="Masukkan nama fakultas" className="w-full bg-bg-base border border-border-strong rounded-lg p-3 text-sm text-text-primary" />
-            </div>
-            <div>
-              <label className="text-xs font-bold text-text-primary block mb-1">Konsentrasi <span className="font-normal text-text-secondary">(opsional, tampil di halaman judul)</span></label>
-              <input value={konsentrasi} onChange={(e) => setKonsentrasi(e.target.value)} placeholder="mis. Manajemen Sumber Daya Manusia" className="w-full bg-bg-base border border-border-strong rounded-lg p-3 text-sm text-text-primary" />
             </div>
           </div>
         </div>
