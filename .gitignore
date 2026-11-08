@@ -1,2 +1,5 @@
 # Backup data owner (berisi isi konten) — jangan ikut repo
 tools/backup/
+
+# Kredensial lokal
+.kredensial-mantrariset.local.md
