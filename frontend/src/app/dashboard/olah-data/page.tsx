@@ -1,9 +1,9 @@
 "use client";
 
-import { aiGenerate, apiGet, apiPost, isInsufficientCredits } from "@/lib/api";
+import { aiGenerate, apiGet, apiPost, apiDelete, isInsufficientCredits } from "@/lib/api";
 import CreditBadge from "@/components/CreditBadge";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import Link from "next/link";
@@ -176,6 +176,10 @@ export default function OlahDataPage() {
   const [lanMode, setLanMode] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<{ numerik: string[]; kategorikal: string[]; n: number } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  // Antrean tugas (job queue): olah data deterministik bisa jalan di latar belakang.
+  const [modeAntrean, setModeAntrean] = useState(false);
+  const [job, setJob] = useState<any>(null);
+  const pollRef = useRef<number | null>(null);
 
   useEffect(() => {
     apiGet("/api/projects").then((r: any) => {
@@ -184,6 +188,54 @@ export default function OlahDataPage() {
       if (items[0]) setProyekId(items[0].id);
     }).catch(() => { /* abaikan */ });
   }, []);
+
+  // Hentikan polling saat halaman ditinggalkan (tugas tetap jalan di server).
+  useEffect(() => () => { if (pollRef.current !== null) window.clearInterval(pollRef.current); }, []);
+
+  function stopPoll() {
+    if (pollRef.current !== null) { window.clearInterval(pollRef.current); pollRef.current = null; }
+  }
+
+  async function cekJobAntrean(jobId: string) {
+    try {
+      const r = await apiGet(`/api/projects/${proyekId}/jobs/${jobId}`);
+      const j = r.job;
+      setJob(j);
+      const akhir = !j || j.status === "selesai" || j.status === "gagal" || j.status === "dibatal";
+      if (!akhir) return;
+      stopPoll();
+      if (j?.status === "selesai") {
+        const h = j.hasil;
+        if (h) {
+          setLengkap(h);
+          setHasil(h.markdown || `N=${h.n ?? ""}\n\n${h.interpretasi || h.ringkas || ""}`);
+        } else {
+          setHasil("Selesai, tetapi hasil kosong.");
+        }
+        window.dispatchEvent(new Event("sp:balance"));
+      } else if (j?.status === "gagal") {
+        setHasil("Error: " + (j.error || "Tugas gagal diproses."));
+      } else {
+        setHasil("Analisis dibatalkan. Kredit yang terpakai dikembalikan.");
+      }
+      setLoading(false);
+    } catch { /* jaringan putus sementara → biarkan polling lanjut */ }
+  }
+
+  function mulaiPollAntrean(jobId: string) {
+    stopPoll();
+    void cekJobAntrean(jobId);
+    pollRef.current = window.setInterval(() => { void cekJobAntrean(jobId); }, 2500);
+  }
+
+  async function batalJobAntrean() {
+    if (!job?.id || !proyekId) return;
+    try {
+      const r = await apiDelete(`/api/projects/${proyekId}/jobs/${job.id}`);
+      if (r?.job) setJob(r.job);
+      void cekJobAntrean(job.id);
+    } catch { /* abaikan */ }
+  }
 
   const terapkanBab4 = async () => {
     if (!lengkap || !proyekId) return;
@@ -203,6 +255,7 @@ export default function OlahDataPage() {
 
   const alatDeterministik = selectedTool === "spss" || selectedTool === "spss-lanjutan" || selectedTool === "smartpls" || selectedTool === "eviews";
   const isFormValid = dataInput.trim().length > 0 || (alatDeterministik && !!spssFile);
+  const jobAktif = !!job && (job.status === "menunggu" || job.status === "berjalan");
 
   // Susun opsi untuk endpoint SPSS Lanjutan dari pemetaan variabel.
   const opsiLanjutan = () => {
@@ -281,6 +334,7 @@ export default function OlahDataPage() {
           return;
         }
       }
+      let antre = false;
       try {
         const { supabase } = await import('@/lib/supabase');
         const { data: sess } = await supabase.auth.getSession();
@@ -300,6 +354,25 @@ export default function OlahDataPage() {
         if (selectedTool === "spss-lanjutan" && !proyekId) {
           setHasil("Error: SPSS Lanjutan butuh proyek tujuan. Buat/pilih proyek dulu.");
           setLoading(false);
+          return;
+        }
+        // Mode antrean: jalankan olah data di latar belakang (butuh proyek agar hasil
+        // bisa langsung dipakai sebagai data Bab IV). UI mem-poll {status,progress,label}.
+        if (modeAntrean && lewatProyek && proyekId) {
+          setJob(null);
+          const fd = new FormData();
+          fd.append('alat', selectedTool === 'spss-lanjutan' ? 'spss-lanjutan' : selectedTool);
+          if (spssFile) fd.append('file', spssFile); else fd.append('csv', csvTeks);
+          if (selectedTool === 'spss-lanjutan') fd.append('mapping', JSON.stringify(opsiLanjutan()));
+          const resA = await fetch(`${API}/api/projects/${proyekId}/jobs/olah`, {
+            method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {}, body: fd,
+          });
+          const jsonA = await resA.json().catch(() => ({}));
+          if (!resA.ok) {
+            if (resA.status === 402) setNeedsTopup(true);
+            throw new Error(jsonA.error || 'Gagal memulai antrean olah data');
+          }
+          if (jsonA.job) { setJob(jsonA.job); mulaiPollAntrean(jsonA.job.id); antre = true; }
           return;
         }
         const url = lewatProyek ? `${API}/api/projects/${proyekId}/olah-data/${alat}` : `${API}/api/files/${alat}`;
@@ -334,7 +407,7 @@ export default function OlahDataPage() {
       } catch (error: any) {
         setHasil("Error: " + error.message + (/kredit kurang/i.test(error.message || "") ? " Buka Billing untuk top-up." : ""));
       } finally {
-        setLoading(false);
+        if (!antre) setLoading(false);
       }
       return;
     }
@@ -533,6 +606,27 @@ export default function OlahDataPage() {
                   </div>
                 </div>
               )}
+              {alatDeterministik && proyekId && (
+                <label className="mb-4 inline-flex items-center gap-2 text-xs text-text-muted">
+                  <input type="checkbox" checked={modeAntrean} onChange={(e) => setModeAntrean(e.target.checked)} className="accent-brand-primary" />
+                  Proses di latar belakang (antrean) — tetap jalan walau tab ditutup
+                </label>
+              )}
+              {jobAktif && (
+                <div className="mb-4 rounded-lg border border-brand-primary/30 bg-brand-primary/5 p-3 text-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-text-primary">{job.status === "menunggu" ? "Menunggu antrean..." : "Memproses di latar belakang..."}</span>
+                    <span className="text-xs tabular-nums text-text-muted">{Math.max(0, Math.min(100, Math.round(job.progress || 0)))}%</span>
+                  </div>
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-bg-surface-hover" role="progressbar" aria-valuenow={Math.round(job.progress || 0)} aria-valuemin={0} aria-valuemax={100}>
+                    <div className="h-full rounded-full bg-brand-primary transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${Math.max(0, Math.min(100, Math.round(job.progress || 0)))}%` }} />
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between gap-2">
+                    <p className="text-[11px] text-text-muted">{job.label || "Memproses..."} — tugas tetap berjalan walau tab ditutup.</p>
+                    <button onClick={batalJobAntrean} className="shrink-0 rounded-md border border-border-strong px-2.5 py-1 text-[11px] font-semibold text-text-primary hover:bg-bg-surface-hover">Batalkan</button>
+                  </div>
+                </div>
+              )}
               {needsTopup && (
                 <div className="bg-accent-red/10 border border-accent-red/30 rounded-lg p-4 text-sm text-text-primary flex items-center justify-between gap-3 mb-4">
                   <span>Kredit habis. Top-up untuk lanjut.</span>
@@ -542,10 +636,10 @@ export default function OlahDataPage() {
               <div className="flex justify-end">
                 <button 
                   onClick={handleOlah}
-                  disabled={!isFormValid || loading}
-                  className={`px-6 py-3 rounded-lg text-sm font-bold flex items-center gap-2 transition-colors shadow-lg ${isFormValid && !loading ? 'bg-brand-primary text-white hover:bg-brand-primary-hover shadow-brand-primary/20' : 'bg-brand-primary/20 text-brand-primary opacity-80 cursor-not-allowed'}`}
+                  disabled={!isFormValid || loading || jobAktif}
+                  className={`px-6 py-3 rounded-lg text-sm font-bold flex items-center gap-2 transition-colors shadow-lg ${isFormValid && !loading && !jobAktif ? 'bg-brand-primary text-white hover:bg-brand-primary-hover shadow-brand-primary/20' : 'bg-brand-primary/20 text-brand-primary opacity-80 cursor-not-allowed'}`}
                 >
-                  {loading ? (
+                  {loading || jobAktif ? (
                     <>
                       <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-current" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
                       Memproses Data...

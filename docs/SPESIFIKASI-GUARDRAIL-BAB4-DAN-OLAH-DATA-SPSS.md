@@ -1,7 +1,7 @@
 # SPESIFIKASI — Guardrail Bab IV (gap #5) & Modul “Olah Data SPSS” minimal
 
 > **Proyek:** `Skripsi-Palembang-Staging` (`E:\Proyek Bawaan\Skripsi-Palembang-Staging`)
-> **Tanggal:** 9 November 2026 · **Status:** DIIMPLEMENTASIKAN (Guardrail Bab IV/V sadar-metode · auto-trigger Bab IV · Olah Data SPSS/SmartPLS/EViews deterministik · SPSS Lanjutan · SmartPLS VAF/SRMR · ekspor RIS · template `.xlsx` · job queue + polling · uji otomatis `npm test`/`npm run test:api`)
+> **Tanggal:** 9 November 2026 · **Status:** DIIMPLEMENTASIKAN (Guardrail Bab IV/V sadar-metode · auto-trigger Bab IV · Olah Data SPSS/SmartPLS/EViews deterministik · SPSS Lanjutan · SmartPLS VAF/SRMR · ekspor RIS · template `.xlsx` · job queue generik bab/olah/PPT + pembatalan + refund terpusat · integrasi Studio penuh · uji otomatis `npm test`/`npm run test:api`)
 > **Rujukan paritas:** `E:\MANTRA CLONE\mantra-clone\docs\PIPELINE-MANTRA-RISET-LIVE.md` §5, §6, §10.5, §12
 > **Titik-pulang:** `E:\Backup Skripsi Staging\2026-11-08_2301` (kata kunci: `KEMBALIKAN KE BACKUP`)
 
@@ -279,18 +279,25 @@ Empat alur ditambahkan di atas fondasi Bagian 1–5. Semua tetap **deterministik
 - Frontend `/dashboard/olah-data`: kartu **SPSS Lanjutan** dengan pemilih mode, input pemetaan variabel dinamis per mode, tombol **Muat Kolom** (preview) & **Unduh Template .xlsx**.
 - Uji: `tests/spsslanjutan.test.ts`, `tests/smartpls.test.ts` (VAF/SRMR), `tests/api-spsslanjutan.mjs`.
 
-### 6.4 Job queue + polling/resilience
-- Service baru `backend/src/services/jobqueue.service.ts` — antrean **in-memory** (tanpa Redis agar tetap jalan di staging): konkurensi `JOB_CONKURENSI` (default 2), TTL hasil `JOB_TTL_MS` (default 30 menit), API `antreJob`/`ambilJob`/`daftarJob`/`statistikJob`.
+### 6.4 Job queue + polling/resilience + pembatalan (diperluas 9 Nov 2026)
+- Service `backend/src/services/jobqueue.service.ts` — antrean **in-memory** (tanpa Redis agar tetap jalan di staging): konkurensi `JOB_CONKURENSI` (default 2), TTL hasil `JOB_TTL_MS` (default 30 menit), API `antreJob`/`ambilJob`/`batalkanJob`/`daftarJob`/`statistikJob`.
+- **Status**: `menunggu | berjalan | selesai | gagal | dibatal` (terminal = `selesai|gagal|dibatal`). Kontrak UI tetap `{ status, progress, label }` + `hasil`/`error`.
+- **Pembatalan kooperatif**: `batalkanJob` langsung menandai `dibatal` bila masih menunggu (tugas tak pernah jalan) atau menyetel bendera batal bila berjalan; tugas memeriksa `ctx.dibatal()` pada titik aman lalu berhenti. **Refund dipusatkan** lewat callback `MetaJob.onGagal` (dipanggil sekali pada `gagal` ATAU `dibatal`).
 - Endpoint:
-  - `POST /:id/jobs/bab` — antre generate bab (guardrail + kredit + **dedup** tugas aktif per proyek+bab + jalur cached). Balikan `202 { job }` atau `cached`.
-  - `GET /:id/jobs` (`?aktif=1`) — daftar tugas (untuk re-attach setelah reload).
-  - `GET /:id/jobs/:jobId` — status satu tugas.
-- **Kontrak status konsisten** `{ status: 'menunggu'|'berjalan'|'selesai'|'gagal', progress (0–100), label }` — memudahkan penggantian ke bullmq/ioredis kelak tanpa mengubah UI.
-- **Resilience**: tugas berjalan di latar belakang sehingga tetap lanjut walau tab ditutup; saat Studio dibuka lagi, ia **re-attach** lewat `GET /:id/jobs?aktif=1` dan melanjutkan polling (interval 2,5 dtk). UI menampilkan **banner progres** `{status, progress, label}` + toggle **“Proses di latar belakang (antrean)”**.
-- Uji: `tests/jobqueue.test.ts` (status sukses/gagal, filter, konkurensi), `tests/api-jobs.mjs` (kontrak + guardrail sebelum antre).
+  - `POST /:id/jobs/bab` — antre generate bab (guardrail + kredit + **dedup** + cached). `force`/`ulang` sama-sama dihitung sebagai **tulis ulang** (1 kredit).
+  - `POST /:id/jobs/olah` — antre olah data deterministik (`alat` = `spss|smartpls|eviews|spss-lanjutan`); hasil = objek analisis pada `job.hasil`.
+  - `POST /:id/jobs/ppt` — antre pembuatan PPTX; berkas biner disimpan sebagai base64 pada `job.hasil`.
+  - `DELETE /:id/jobs/:jobId` — batalkan tugas (menunggu/berjalan).
+  - `GET /:id/jobs/:jobId/unduh` — unduh hasil biner (mis. `.pptx`) setelah `selesai`.
+  - `GET /:id/jobs` (`?aktif=1`) — daftar tugas (**tanpa** `hasil` agar payload kecil); `GET /:id/jobs/:jobId` — status + hasil lengkap.
+- **Integrasi penuh di Studio**: dispatcher tunggal `jalankanGenerate` menghormati toggle antrean; dipakai oleh tombol “Mulai Generate”, **auto-trigger Bab IV** (`?bab4auto=1`), dialog **Bagan** & **Metodologi**, **Generate Ulang**, dan **Generate Lampiran**. Rantai Bab I→II→III→Lampiran direplikasi pada `cekJob` (bukan hanya jalur stream). Banner progres + tombol **Batalkan**.
+- **Olah Data**: toggle antrean + banner progres + Batalkan untuk keempat alat deterministik; hasil poll mengisi `lengkap`/markdown sehingga “Jadikan Data Bab IV” tetap berfungsi.
+- **PPT**: bila mode antrean aktif, `POST /:id/jobs/ppt` lalu unduh otomatis via `GET /:id/jobs/:jobId/unduh` saat selesai.
+- **Resilience**: tugas berjalan di latar belakang sehingga tetap lanjut walau tab ditutup; saat Studio dibuka lagi, ia **re-attach** lewat `GET /:id/jobs?aktif=1` dan melanjutkan polling (interval 2,5 dtk).
+- Uji: `tests/jobqueue.test.ts` (sukses/gagal, filter, konkurensi, **batal menunggu/berjalan**, no-op terminal, `daftarJob` tanpa `hasil`, statistik `dibatal`), `tests/api-jobs.mjs` (kontrak, guardrail, **antre olah + batal + validasi PPT + unduh**).
 
 ### 6.5 Verifikasi sesi ini
 - `npx tsc --noEmit` **backend & frontend** → **EXIT 0**.
-- `npm test` → **LULUS** (statistik, SmartPLS, EViews, SPSS Lanjutan, job queue; termasuk uji determinisme).
-- `npm run test:api` → **LULUS** (Olah Data, guardrail metode, SmartPLS, EViews/RIS, SPSS Lanjutan/RIS, Job Queue).
+- `npm test` → **LULUS** (statistik, SmartPLS, EViews, SPSS Lanjutan, job queue; termasuk uji determinisme & pembatalan).
+- `npm run test:api` → **LULUS** (Olah Data, guardrail metode, SmartPLS, EViews/RIS, SPSS Lanjutan/RIS, Job Queue: antre olah + batal + unduh).
 - Semua uji integrasi memakai proyek sementara lalu dihapus; tidak ada Bab IV nyata yang dibuat pada proyek Gorontalo.

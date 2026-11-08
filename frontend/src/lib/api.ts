@@ -170,6 +170,23 @@ export async function apiDownloadPptx(jenis: string, materi: string, judul: stri
   URL.revokeObjectURL(a.href);
 }
 
+// Unduh hasil tugas antrean yang berupa berkas biner (mis. PPTX) → GET /api/projects/:id/jobs/:jobId/unduh
+export async function apiDownloadJob(proyekId: string, jobId: string, namaBawaan = 'unduhan') {
+  const token = await authToken();
+  const res = await fetch(`${API}/api/projects/${proyekId}/jobs/${jobId}/unduh`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new ApiError((await res.json().catch(() => ({}))).error || 'Hasil belum siap diunduh.', res.status);
+  const disp = res.headers.get('Content-Disposition') || '';
+  const nm = /filename="([^"]+)"/.exec(disp)?.[1] || namaBawaan;
+  const blob = await res.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = nm;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 // Unduh BJT (Buku Jawaban Tugas) Tuton UT — POST /api/files/bjt → .docx bersampul
 export async function apiDownloadBjt(data: {
   mataKuliah: string;

@@ -1,7 +1,7 @@
 'use client';
 import { use, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { apiGet, apiPost, apiPatch, apiPostStream, apiUpload, apiDelete, apiDownloadPptx, isInsufficientCredits } from '@/lib/api';
+import { apiGet, apiPost, apiPatch, apiPostStream, apiUpload, apiDelete, apiDownloadPptx, apiDownloadJob, isInsufficientCredits } from '@/lib/api';
 
 const BABS = [
   { id: 'bab1', label: 'Bab I Pendahuluan', gen: 'Bab I: Pendahuluan' },
@@ -677,7 +677,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     if (!mulai) return;
     if (proyek.content?.bab1 || loading) return;
     chainRef.current = true;
-    generate(false, undefined, undefined, 'bab1');
+    jalankanGenerate(false, undefined, undefined, 'bab1');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [proyek]);
 
@@ -692,7 +692,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     bab4AutoRef.current = true;
     try { window.history.replaceState({}, '', window.location.pathname); } catch { /* abaikan */ }
     setActive('bab4');
-    generate(false, undefined, undefined, 'bab4');
+    jalankanGenerate(false, undefined, undefined, 'bab4');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [proyek, kesiapan]);
 
@@ -779,25 +779,72 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     if (pollRef.current !== null) { window.clearInterval(pollRef.current); pollRef.current = null; }
   }
 
-  // Poll status satu tugas; berhenti otomatis saat selesai/gagal, lalu muat ulang isi.
+  // Poll status satu tugas; berhenti otomatis saat selesai/gagal/dibatal, lalu muat ulang isi.
   async function cekJob(jobId: string) {
     try {
       const r = await apiGet(`/api/projects/${id}/jobs/${jobId}`);
       const j = r.job;
       setJob(j);
-      if (!j || j.status === 'selesai' || j.status === 'gagal') {
-        stopPoll();
-        if (j?.status === 'selesai') {
-          await load();
+      const akhir = !j || j.status === 'selesai' || j.status === 'gagal' || j.status === 'dibatal';
+      if (!akhir) return;
+      stopPoll();
+      if (j?.status === 'selesai') {
+        const tipe = String(j.tipe || '');
+        // PPT: hasil biner disimpan di server — unduh otomatis begitu selesai.
+        if (tipe === 'ppt') {
+          try {
+            await apiDownloadJob(id, jobId, 'presentasi.pptx');
+            setPesan('Presentasi selesai dibuat dan diunduh (antrean).');
+          } catch (e: any) { setErr(e.message); }
+          setPptLoading(false);
           window.dispatchEvent(new Event('sp:balance'));
-          setPesan(`${labelBab(String(j.tipe || '').replace('bab:', ''))} selesai digenerate (antrean).`);
-        } else if (j?.status === 'gagal') {
-          setErr(j.error || 'Tugas gagal diproses.');
+          return;
         }
+        await load();
+        window.dispatchEvent(new Event('sp:balance'));
+        if (tipe.startsWith('bab:')) {
+          const bid = tipe.slice(4);
+          setPesan(`${labelBab(bid)} selesai digenerate (antrean).`);
+          // Alur berantai (paritas stream): Bab I → dialog Bagan (Bab II) →
+          // dialog metodologi (Bab III) → Lampiran otomatis GRATIS.
+          if (chainRef.current) {
+            if (bid === 'bab1') { setActive('bab2'); setDlgBagan(true); return; }
+            if (bid === 'bab2') { setActive('bab3'); setDlgMetode(true); return; }
+            if (bid === 'bab3') {
+              setPesan('Bab III selesai. Lampiran dibuat otomatis — GRATIS.');
+              setActive('lampiran');
+              chainRef.current = false;
+              void generateAntrean(false, undefined, { lewatRantai: true }, 'lampiran');
+              return;
+            }
+          }
+          chainRef.current = false;
+        } else if (tipe.startsWith('olah:')) {
+          setPesan('Olah data selesai (antrean). Hasil tersedia di halaman Olah Data.');
+        }
+      } else if (j?.status === 'gagal') {
+        setErr(j.error || 'Tugas gagal diproses.');
+        setPptLoading(false);
+        chainRef.current = false;
+      } else if (j?.status === 'dibatal') {
+        setPesan('Tugas dibatalkan. Kredit yang terpakai (bila ada) dikembalikan.');
+        setPptLoading(false);
+        chainRef.current = false;
       }
     } catch {
       // Jaringan putus sementara → biarkan polling lanjut; tugas tetap jalan di server.
     }
+  }
+
+  // Batalkan tugas antrean aktif (kooperatif). Tugas menunggu → langsung batal;
+  // tugas berjalan → berhenti di titik aman. Refund diproses server.
+  async function batalJob() {
+    if (!job?.id) return;
+    try {
+      const r = await apiDelete(`/api/projects/${id}/jobs/${job.id}`);
+      if (r?.job) setJob(r.job);
+      void cekJob(job.id);
+    } catch (e: any) { setErr(e.message); }
   }
 
   function startPolling(jobId: string) {
@@ -817,6 +864,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
       if (bab === 'bab3') { setActive('bab3'); setDlgMetode(true); return; }
     }
     setErr(''); setNeedsTopup(false); setPesan('');
+    if (!force && (bab === 'bab1' || bab === 'bab2' || bab === 'bab3') && !proyek?.content?.[bab]) chainRef.current = true;
     try {
       const r = await apiPost(`/api/projects/${id}/jobs/bab`, {
         bab, force,
@@ -826,6 +874,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
       });
       if (r.cached) {
         setJob(null);
+        chainRef.current = false;
         setPesan(`${labelBab(bab)} sudah tersedia.`);
         await load();
         return;
@@ -833,6 +882,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
       setJob(r.job || null);
       if (r.job?.id) startPolling(r.job.id);
     } catch (e: any) {
+      chainRef.current = false;
       if (e?.data?.code === 'BAB4_BUTUH_DATA' || e?.code === 'BAB4_BUTUH_DATA') {
         setErr('');
         setDlgData(true);
@@ -847,10 +897,17 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     }
   }
 
+  // Dispatcher tunggal: semua pemicu generate bab memakai ini agar perilakunya
+  // konsisten — lewat antrean bila pengguna mengaktifkan "Proses di latar belakang",
+  // atau stream langsung bila tidak. Guardrail/dialog tetap di dalam masing-masing.
+  function jalankanGenerate(force = false, instruksi?: string, ekstra?: Record<string, unknown>, babAwal?: string) {
+    if (modeAntrean) void generateAntrean(force, instruksi, ekstra, babAwal);
+    else void generate(force, instruksi, ekstra, babAwal);
+  }
+
   // Tombol utama: pakai antrean bila mode antrean aktif, jika tidak pakai stream.
   function mulaiGenerate() {
-    if (modeAntrean) generateAntrean();
-    else generate();
+    jalankanGenerate();
   }
 
   /* ---------------- Konfirmasi dialog Bagan Kerangka Berpikir (Bab II) ---------------- */
@@ -865,7 +922,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     setDlgBagan(false);
     setBaganPilihan(null);
     setBaganTeks('');
-    generate(false, undefined, ekstra);
+    jalankanGenerate(false, undefined, ekstra);
   }
 
   /* ---------------- Konfirmasi dialog metodologi (Bab III) ---------------- */
@@ -879,8 +936,8 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     }
     setErr('');
     setDlgMetode(false);
-    if (lewati) { generate(false, undefined, { lewatRantai: true }); return; }
-    generate(false, undefined, {
+    if (lewati) { jalankanGenerate(false, undefined, { lewatRantai: true }); return; }
+    jalankanGenerate(false, undefined, {
       populasi: /^\d+$/.test(mPop.trim()) ? Number(mPop.trim()) : undefined,
       takDiketahui: mTak,
       desain: mDesain || undefined,
@@ -915,7 +972,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
       ' Lanjutkan?'
     );
     if (!ok) return;
-    generate(true, r);
+    jalankanGenerate(true, r);
   }
 
   /* ---------------- Perkaya sub-bab: GRATIS sekali per bab, sesudahnya 1 kredit ---------------- */
@@ -1163,8 +1220,18 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
       const materi = ['bab1', 'bab2', 'bab3', 'bab4', 'bab5', 'abstrak', 'lampiran']
         .map((k) => (c[k] ? `=== ${k.toUpperCase()} ===\n${String(c[k]).slice(0, 1500)}` : ''))
         .join('\n').slice(0, 8000);
-      if (!materi.trim()) { setErr('Belum ada isi proyek untuk dijadikan slide.'); return; }
-      await apiDownloadPptx(proyek?.tahap === 'proposal' ? 'sempro' : 'hasil', materi, String(proyek?.judul || 'Presentasi'));
+      if (!materi.trim()) { setErr('Belum ada isi proyek untuk dijadikan slide.'); setPptLoading(false); return; }
+      const jenis = proyek?.tahap === 'proposal' ? 'sempro' : 'hasil';
+      const judul = String(proyek?.judul || 'Presentasi');
+      if (modeAntrean) {
+        // PPT dibuat di latar belakang; berkas .pptx diunduh otomatis saat selesai (lihat cekJob).
+        const r = await apiPost(`/api/projects/${id}/jobs/ppt`, { jenis, materi, judul });
+        if (r?.job) { setJob(r.job); startPolling(r.job.id); return; }
+        setErr('Gagal memulai pembuatan PPT.');
+        setPptLoading(false);
+        return;
+      }
+      await apiDownloadPptx(jenis, materi, judul);
     } catch (e: any) {
       setErr(e.message);
       if (isInsufficientCredits(e)) setNeedsTopup(true);
@@ -1389,7 +1456,10 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-bg-surface-hover" role="progressbar" aria-valuenow={Math.round(job.progress || 0)} aria-valuemin={0} aria-valuemax={100}>
                 <div className="h-full rounded-full bg-brand-primary transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${Math.max(0, Math.min(100, Math.round(job.progress || 0)))}%` }} />
               </div>
-              <p className="mt-1.5 text-[11px] text-text-muted">{job.label || 'Memproses...'} — tugas tetap berjalan walau tab ditutup; buka lagi nanti untuk memantau.</p>
+              <div className="mt-1.5 flex items-center justify-between gap-2">
+                <p className="text-[11px] text-text-muted">{job.label || 'Memproses...'} — tugas tetap berjalan walau tab ditutup; buka lagi nanti untuk memantau.</p>
+                <button onClick={batalJob} className="shrink-0 rounded-md border border-border-strong px-2.5 py-1 text-[11px] font-semibold text-text-primary hover:bg-bg-surface-hover">Batalkan</button>
+              </div>
             </div>
           )}
         {needsTopup && (
@@ -1507,7 +1577,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
             {!proyek?.content?.bab3 && (
               <p className="text-xs text-text-muted">Bab III belum lengkap. Lampiran tetap bisa dibuat sekarang, tetapi isinya paling tepat bila instrumen di Bab III sudah ada.</p>
             )}
-            <button onClick={() => generate()} disabled={loading} className="bg-brand-primary text-white px-5 py-2.5 rounded-lg text-sm font-bold disabled:opacity-50">
+            <button onClick={() => jalankanGenerate()} disabled={loading || jobAktif} className="bg-brand-primary text-white px-5 py-2.5 rounded-lg text-sm font-bold disabled:opacity-50">
               {loading ? 'Membuat…' : 'Generate Lampiran'}
             </button>
           </div>
@@ -1881,7 +1951,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
               <div className="mt-5 flex flex-wrap justify-end gap-2">
                 <button onClick={() => setDlgData(false)} className="rounded-lg border border-border-strong px-4 py-2 text-sm font-bold text-text-primary">Tutup</button>
                 <button
-                  onClick={() => { setDlgData(false); generate(); }}
+                  onClick={() => { setDlgData(false); jalankanGenerate(); }}
                   disabled={!kesiapan?.siap || loading}
                   className="rounded-lg bg-brand-primary px-5 py-2 text-sm font-bold text-white disabled:opacity-50"
                 >

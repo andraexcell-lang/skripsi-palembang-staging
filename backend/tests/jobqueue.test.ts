@@ -2,7 +2,7 @@
  * Uji unit antrean tugas in-memory (deterministik, tanpa server/AI).
  * Jalankan: `npm test` di folder backend.
  */
-import { antreJob, ambilJob, daftarJob, statistikJob } from '../src/services/jobqueue.service';
+import { antreJob, ambilJob, batalkanJob, daftarJob, statistikJob } from '../src/services/jobqueue.service';
 
 let gagal = 0;
 const cek = (nama: string, syarat: boolean, nilai?: unknown) => {
@@ -76,6 +76,66 @@ async function jalankan() {
   const durasi = Date.now() - mulai;
   cek('paralel: 4 tugas selesai', selesaiSemua);
   cek('paralel: ada konkurensi (durasi < serial 4×200ms)', durasi < 700, durasi);
+
+  // 8) Batal saat MENUNGGU: tak pernah dijalankan + onGagal dipanggil sekali.
+  // Isi dulu semua slot konkurensi dengan 2 tugas panjang agar target pasti menunggu.
+  const blok = Array.from({ length: 2 }, () => antreJob({ tipe: 'blok', proyekId: 'p4', userId: 'u4' }, async (ctx) => {
+    for (let i = 0; i < 8; i++) { if (ctx.dibatal()) throw new Error('batal'); await tunggu(50); }
+    return true;
+  }));
+  // Pastikan kedua blocker benar-benar berjalan (mengisi semua slot konkurensi)
+  // sebelum menambah target, agar target dijamin 'menunggu'.
+  for (let i = 0; i < 100 && blok.some((b) => ambilJob(b.id)!.status !== 'berjalan'); i++) await tunggu(10);
+  let cbTunggu = 0;
+  let jalanTunggu = false;
+  const jTunggu = antreJob({ tipe: 'batal-tunggu', proyekId: 'p4', userId: 'u4', onGagal: () => { cbTunggu++; } }, async () => {
+    jalanTunggu = true;
+    return true;
+  });
+  const statusAwalTunggu = ambilJob(jTunggu.id)!.status;
+  const b1 = batalkanJob(jTunggu.id)!;
+  await tunggu(60);
+  const stTunggu = ambilJob(jTunggu.id)!;
+  cek('batal tunggu: awalnya menunggu', statusAwalTunggu === 'menunggu', statusAwalTunggu);
+  cek('batal tunggu: langsung dibatal', b1.status === 'dibatal' && stTunggu.status === 'dibatal', stTunggu.status);
+  cek('batal tunggu: tugas tak dijalankan', jalanTunggu === false);
+  cek('batal tunggu: onGagal dipanggil sekali', cbTunggu === 1, cbTunggu);
+
+  // 9) Batal saat BERJALAN: kooperatif lewat ctx.dibatal() → akhir 'dibatal' + onGagal.
+  let cbJalan = 0;
+  const jJalan = antreJob({ tipe: 'batal-jalan', proyekId: 'p4', userId: 'u4', onGagal: () => { cbJalan++; } }, async (ctx) => {
+    for (let i = 0; i < 60; i++) {
+      if (ctx.dibatal()) throw new Error('Tugas dibatalkan');
+      await tunggu(15);
+    }
+    return true;
+  });
+  // Tunggu sampai tugas benar-benar berjalan (blocker mungkin masih mengisi slot).
+  for (let i = 0; i < 100 && ambilJob(jJalan.id)!.status === 'menunggu'; i++) await tunggu(20);
+  const b2 = batalkanJob(jJalan.id)!;
+  cek('batal jalan: label membatalkan', /Membatalkan/i.test(b2.label), b2.label);
+  let stJalan = ambilJob(jJalan.id)!.status;
+  for (let i = 0; i < 150 && stJalan !== 'dibatal'; i++) { await tunggu(20); stJalan = ambilJob(jJalan.id)!.status; }
+  cek('batal jalan: akhir dibatal', stJalan === 'dibatal', stJalan);
+  cek('batal jalan: onGagal dipanggil sekali', cbJalan === 1, cbJalan);
+
+  // 10) Batal pada tugas yang sudah terminal = no-op.
+  const b3 = batalkanJob(j1.id)!;
+  cek('batal selesai: no-op tetap selesai', b3.status === 'selesai', b3.status);
+  cek('batal id tak dikenal = undefined', batalkanJob('job_tidak_ada') === undefined);
+
+  // 11) Daftar tidak membawa `hasil` (cegah base64 besar) & statistik hitung dibatal.
+  const listP1 = daftarJob({ proyekId: 'p1' });
+  const adaHasil = listP1.some((j: any) => 'hasil' in j);
+  cek('daftar: tidak membawa hasil besar', adaHasil === false);
+  const st2 = statistikJob();
+  cek('statistik: hitung dibatal ≥ 1', st2.dibatal >= 1, st2.dibatal);
+
+  // Tunggu blocker selesai sebelum uji berakhir.
+  for (let i = 0; i < 200; i++) {
+    if (blok.every((b) => { const s = ambilJob(b.id)!.status; return s === 'selesai' || s === 'gagal' || s === 'dibatal'; })) break;
+    await tunggu(20);
+  }
 }
 
 jalankan().then(() => {

@@ -4,13 +4,13 @@ import * as XLSX from 'xlsx';
 import { AuthRequest, requireAuth } from '../middleware/auth';
 import { requireAuthOrKey } from '../middleware/apiKey';
 import { supabaseAdmin, supabaseAnon } from '../config/supabase';
-import { consumeCredits, getBalance, FEATURE_COSTS } from '../services/credits.service';
+import { consumeCredits, getBalance, addCredits, FEATURE_COSTS } from '../services/credits.service';
 import { generateContent, generateContentStream } from '../services/ai.service';
 import { analisisSPSS, parseTabelPenuh } from '../services/olahdata.service';
 import { analisisSmartPLS } from '../services/smartpls.service';
 import { analisisEViews } from '../services/eviews.service';
 import { analisisSPSSLanjutan } from '../services/spsslanjutan.service';
-import { antreJob, ambilJob, daftarJob, statistikJob } from '../services/jobqueue.service';
+import { antreJob, ambilJob, batalkanJob, daftarJob, statistikJob, KonteksJob } from '../services/jobqueue.service';
 
 const router = Router();
 const db = () => supabaseAdmin || supabaseAnon;
@@ -1385,8 +1385,12 @@ router.post('/:id/jobs/bab', requireAuthOrKey, async (req: AuthRequest, res) => 
     const { data: p, error } = await db().from('projects').select('*').eq('id', id).eq('user_id', req.userId!).single();
     if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
 
+    // `force` (dari dialog "Generate Ulang") setara `ulang` (query stream): keduanya
+    // menandakan tulis ulang → biaya hanya 1 kredit, bukan biaya penuh bab.
+    const rewrite = !!(force || ulang);
+
     // Bila bab sudah ada & bukan generate ulang → tak perlu antre.
-    if ((p.content || {})[bab] && !force) {
+    if ((p.content || {})[bab] && !rewrite) {
       return res.json({ ok: true, cached: true, bab, status: 'selesai', progress: 100, label: 'Sudah tersedia' });
     }
 
@@ -1399,7 +1403,7 @@ router.post('/:id/jobs/bab', requireAuthOrKey, async (req: AuthRequest, res) => 
     const sudah = daftarJob({ proyekId: id, userId: req.userId!, aktif: true, tipe });
     if (sudah.length) return res.status(202).json({ ok: true, job: sudah[0], duplikat: true });
 
-    const cost = ulang ? (biayaBab(p, bab) === 0 ? 0 : 1) : biayaBab(p, bab);
+    const cost = rewrite ? (biayaBab(p, bab) === 0 ? 0 : 1) : biayaBab(p, bab);
     try {
       await consumeCredits(req.userId!, 'bab', `proyek:${id}:${bab}`, cost);
     } catch (e: any) {
@@ -1418,38 +1422,39 @@ router.post('/:id/jobs/bab', requireAuthOrKey, async (req: AuthRequest, res) => 
     const extraStudi = bab === 'bab2' && studi ? ` Bahas ${Math.min(Math.max(parseInt(studi, 10) || 10, 5), 50)} studi terdahulu, 1 paragraf per studi.` : '';
     const extraArahan = instruksi ? ` Arahan penulis (ikuti sejauh tidak melanggar aturan penulisan — struktur, sitasi, panjang): ${String(instruksi).slice(0, 1500)}` : '';
 
-    const tugas = async (ctx: { set: (p: number, l: string) => void }) => {
+    const tugas = async (ctx: KonteksJob) => {
       const { data: pr } = await db().from('projects').select('*').eq('id', id).eq('user_id', req.userId!).single();
       if (!pr) throw new Error('Proyek tidak ditemukan');
+      if (ctx.dibatal()) throw new Error('Tugas dibatalkan');
       ctx.set(10, 'Menyiapkan referensi...');
       const refs = await refsUntuk(pr);
+      if (ctx.dibatal()) throw new Error('Tugas dibatalkan');
       ctx.set(20, `Menyusun ${bab.toUpperCase()}...`);
-      let full = '';
-      try {
-        full = normalisasiBab(await generateContent(babPrompt(bab, pr, refs, ekstra) + extraStudi + extraArahan));
-        // Sambung bila output terpotong dari target panjang.
-        const targetChars = Number((babPrompt(bab, pr, refs, ekstra).match(/minimal\s?([\d.,]+)\s?k[ae]rakter/)?.[1] || '').replace(/\D/g, '')) || 0;
-        let lanjut = 0;
-        while (targetChars > 0 && full.replace(/\s/g, '').length < targetChars * 0.95 && lanjut < 4) {
-          ctx.set(30 + lanjut * 12, `Melanjutkan bagian ${lanjut + 1}...`);
-          const ekor = full.split(/\s+/).slice(-40).join(' ');
-          const sambung = await generateContent(babPrompt(bab, pr, refs, ekstra) + `\n\n=== LANJUTAN ===\nTeks di atas belum selesai (terpotong). LANJUTKAN langsung dari kalimat terakhir berikut, JANGAN mengulang bagian sebelumnya, tetap ikuti seluruh struktur/target kedalaman di atas:\n...${ekor}\n`, 2).catch(() => '');
-          if (!sambung || sambung.trim().length < 50) break;
-          lanjut++;
-          full += '\n\n' + sambung;
-        }
-      } catch (e: any) {
-        const { addCredits } = await import('../services/credits.service');
-        await addCredits(req.userId!, cost, `refund:${id}:${bab}-job-gagal`).catch(() => {});
-        throw e;
+      let full = normalisasiBab(await generateContent(babPrompt(bab, pr, refs, ekstra) + extraStudi + extraArahan));
+      // Sambung bila output terpotong dari target panjang.
+      const targetChars = Number((babPrompt(bab, pr, refs, ekstra).match(/minimal\s?([\d.,]+)\s?k[ae]rakter/)?.[1] || '').replace(/\D/g, '')) || 0;
+      let lanjut = 0;
+      while (targetChars > 0 && full.replace(/\s/g, '').length < targetChars * 0.95 && lanjut < 4) {
+        if (ctx.dibatal()) throw new Error('Tugas dibatalkan');
+        ctx.set(30 + lanjut * 12, `Melanjutkan bagian ${lanjut + 1}...`);
+        const ekor = full.split(/\s+/).slice(-40).join(' ');
+        const sambung = await generateContent(babPrompt(bab, pr, refs, ekstra) + `\n\n=== LANJUTAN ===\nTeks di atas belum selesai (terpotong). LANJUTKAN langsung dari kalimat terakhir berikut, JANGAN mengulang bagian sebelumnya, tetap ikuti seluruh struktur/target kedalaman di atas:\n...${ekor}\n`, 2).catch(() => '');
+        if (!sambung || sambung.trim().length < 50) break;
+        lanjut++;
+        full += '\n\n' + sambung;
       }
+      if (ctx.dibatal()) throw new Error('Tugas dibatalkan');
       ctx.set(92, 'Menyimpan...');
       const content = { ...(pr.content || {}), [bab]: normalisasiBab(full) };
       await db().from('projects').update({ content, updated_at: new Date().toISOString() }).eq('id', id);
       return { bab, panjang: full.length };
     };
 
-    const info = antreJob({ tipe, proyekId: id, userId: req.userId!, label: `Menunggu: ${bab.toUpperCase()}` }, tugas);
+    const info = antreJob({
+      tipe, proyekId: id, userId: req.userId!, label: `Menunggu: ${bab.toUpperCase()}`,
+      // Refund dipusatkan di sini (dipanggil saat tugas gagal ATAU dibatalkan).
+      onGagal: cost > 0 ? async () => { await addCredits(req.userId!, cost, `refund:${id}:${bab}-job-gagal`); } : undefined,
+    }, tugas);
     res.status(202).json({ ok: true, job: info });
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
@@ -2047,6 +2052,157 @@ router.delete('/:id/olah-data', requireAuthOrKey, async (req: AuthRequest, res) 
     const { error: e2 } = await db().from('projects').update({ content, updated_at: new Date().toISOString() }).eq('id', id);
     if (e2) throw new Error(e2.message);
     res.json({ ok: true });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+/* ===== Antrean tugas TAMBAHAN (olah data deterministik & PPT) + pembatalan ===== */
+
+// Batalkan tugas (menunggu/berjalan). Balikan info tugas terbaru.
+router.delete('/:id/jobs/:jobId', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const j = ambilJob(String(req.params.jobId));
+    if (!j || j.proyekId !== id || j.userId !== req.userId!) return res.status(404).json({ error: 'Tugas tidak ditemukan' });
+    const info = batalkanJob(j.id);
+    res.json({ ok: true, job: info });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Unduh hasil tugas biner (mis. PPTX) setelah status 'selesai'.
+router.get('/:id/jobs/:jobId/unduh', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const j = ambilJob(String(req.params.jobId));
+    if (!j || j.proyekId !== id || j.userId !== req.userId!) return res.status(404).json({ error: 'Tugas tidak ditemukan' });
+    const h = j.hasil;
+    if (!h || !h.base64) return res.status(409).json({ error: 'Hasil belum siap diunduh.' });
+    const buf = Buffer.from(String(h.base64), 'base64');
+    res.setHeader('Content-Type', h.tipeMime || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${h.nama || 'unduhan'}"`);
+    res.send(buf);
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Antre OLAH DATA deterministik (SPSS/SmartPLS/EViews/SPSS Lanjutan) di latar
+// belakang. Menerima multipart `file` ATAU JSON `{ csv, alat, mapping/opsi }`.
+// Hasil (objek analisis) disimpan pada `job.hasil` — ambil lewat GET /jobs/:jobId.
+router.post('/:id/jobs/olah', requireAuthOrKey, (req: AuthRequest, res, next) => {
+  upOlah(req, res, (err: any) => (err ? res.status(400).json({ error: `Upload gagal: ${err.message || err}` }) : next()));
+}, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const alat = String(req.body?.alat || 'spss').toLowerCase();
+    const ALAT_OK = ['spss', 'smartpls', 'eviews', 'spss-lanjutan'];
+    if (!ALAT_OK.includes(alat)) return res.status(400).json({ error: `alat harus salah satu: ${ALAT_OK.join(', ')}` });
+    const { data: p, error } = await db().from('projects').select('id').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+
+    let teks = '';
+    if (req.file) teks = teksDariFileOlah(req.file);
+    else if (typeof req.body?.csv === 'string') teks = req.body.csv;
+    if (teks.trim().length < 20) return res.status(400).json({ error: 'Data kosong. Kirim file .xlsx/.csv atau `csv`.' });
+
+    let opsi: any = {};
+    if (req.body?.mapping) { try { opsi = JSON.parse(String(req.body.mapping)); } catch { /* abaikan */ } }
+    else if (req.body?.opsi) { try { opsi = JSON.parse(String(req.body.opsi)); } catch { /* abaikan */ } }
+
+    const tipe = `olah:${alat}`;
+    const sudah = daftarJob({ proyekId: id, userId: req.userId!, aktif: true, tipe });
+    if (sudah.length) return res.status(202).json({ ok: true, job: sudah[0], duplikat: true });
+
+    const fitur = alat === 'smartpls' ? 'smartpls' : alat === 'eviews' ? 'eviews' : 'spss';
+    let biaya = 0;
+    try {
+      const r = await consumeCredits(req.userId!, fitur as any, `proyek:${id}:${tipe}`);
+      biaya = r.cost;
+    } catch (e: any) {
+      if (e.code === 'INSUFFICIENT_CREDITS') return res.status(402).json({ error: e.message, remaining: e.remaining });
+      throw e;
+    }
+
+    const tugas = async (ctx: KonteksJob) => {
+      if (ctx.dibatal()) throw new Error('Tugas dibatalkan');
+      ctx.set(30, 'Menghitung statistik...');
+      const data = teks.slice(0, 40000);
+      let hasil: any;
+      if (alat === 'smartpls') hasil = analisisSmartPLS(data, opsi);
+      else if (alat === 'eviews') hasil = analisisEViews(data, opsi || {});
+      else if (alat === 'spss-lanjutan') hasil = analisisSPSSLanjutan(data, opsi);
+      else hasil = analisisSPSS(data, opsi);
+      if (ctx.dibatal()) throw new Error('Tugas dibatalkan');
+      ctx.set(88, 'Menyusun hasil...');
+      return hasil;
+    };
+
+    const info = antreJob({
+      tipe, proyekId: id, userId: req.userId!, label: `Menunggu: olah data ${alat}`,
+      onGagal: biaya > 0 ? async () => { await addCredits(req.userId!, biaya, `refund:${id}:${tipe}`); } : undefined,
+    }, tugas);
+    res.status(202).json({ ok: true, job: info });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Antre pembuatan PPTX dari materi proyek di latar belakang. Hasil biner dikirim
+// lewat GET /:id/jobs/:jobId/unduh setelah tugas 'selesai'.
+router.post('/:id/jobs/ppt', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { jenis = 'sempro', materi = '', judul = 'Presentasi' } = req.body || {};
+    if (String(materi).length < 50) return res.status(400).json({ error: 'Materi minimal 50 karakter (isi proyek dulu).' });
+    const { data: p, error } = await db().from('projects').select('id').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+
+    const tipe = 'ppt';
+    const sudah = daftarJob({ proyekId: id, userId: req.userId!, aktif: true, tipe });
+    if (sudah.length) return res.status(202).json({ ok: true, job: sudah[0], duplikat: true });
+
+    let biaya = 0;
+    try {
+      const r = await consumeCredits(req.userId!, 'ppt', `proyek:${id}:ppt`);
+      biaya = r.cost;
+    } catch (e: any) {
+      if (e.code === 'INSUFFICIENT_CREDITS') return res.status(402).json({ error: e.message, remaining: e.remaining });
+      throw e;
+    }
+
+    const tugas = async (ctx: KonteksJob) => {
+      if (ctx.dibatal()) throw new Error('Tugas dibatalkan');
+      ctx.set(20, 'Menyusun outline...');
+      const outline = await generateContent(
+        `Buatkan outline ${jenis === 'sempro' ? 'Seminar Proposal (10 slide)' : 'Seminar Hasil (12 slide)'} dari materi berikut. Format JSON array: [{"title":"...","points":["...","..."]}]. Hanya JSON, tanpa markdown fence.\n\n${String(materi).slice(0, 8000)}`
+      );
+      if (ctx.dibatal()) throw new Error('Tugas dibatalkan');
+      let slides: { title: string; points: string[] }[] = [];
+      try {
+        const clean = outline.replace(/```json|```/g, '').trim();
+        slides = JSON.parse(clean.slice(clean.indexOf('[')));
+      } catch { /* fallback di bawah */ }
+      if (!Array.isArray(slides) || slides.length === 0) {
+        slides = String(outline).split('\n').filter((l) => l.trim()).slice(0, 12).map((l, i) => ({ title: `Slide ${i + 1}`, points: [l.trim().slice(0, 200)] }));
+      }
+      ctx.set(70, 'Membuat slide...');
+      const PptxGen = (await import('pptxgenjs')).default;
+      const pptx = new PptxGen();
+      pptx.defineLayout({ name: 'W16x9', width: 13.33, height: 7.5 });
+      pptx.layout = 'W16x9';
+      const titleSlide = pptx.addSlide();
+      titleSlide.background = { color: '1E3A8A' };
+      titleSlide.addText(String(judul).slice(0, 80), { x: 0.5, y: 2.5, w: 12.3, h: 1.2, fontSize: 32, bold: true, color: 'FFFFFF', align: 'center' });
+      titleSlide.addText(jenis === 'sempro' ? 'Seminar Proposal' : 'Seminar Hasil', { x: 0.5, y: 4, w: 12.3, h: 0.8, fontSize: 20, color: 'F59E0B', align: 'center' });
+      for (const s of slides.slice(0, 18)) {
+        const sl = pptx.addSlide();
+        sl.addText(String(s.title || '').slice(0, 90), { x: 0.5, y: 0.3, w: 12.3, h: 0.9, fontSize: 26, bold: true, color: '1E3A8A' });
+        sl.addText((s.points || []).map((q) => ({ text: '• ' + String(q).slice(0, 220), options: { fontSize: 16, breakLine: true } })), { x: 0.7, y: 1.5, w: 11.9, h: 5.3, color: '222222' });
+      }
+      const buf = (await pptx.write({ outputType: 'nodebuffer' })) as Buffer;
+      return { jenis, nama: `presentasi-${jenis}.pptx`, tipeMime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', base64: buf.toString('base64') };
+    };
+
+    const info = antreJob({
+      tipe, proyekId: id, userId: req.userId!, label: 'Menunggu: PPT',
+      onGagal: biaya > 0 ? async () => { await addCredits(req.userId!, biaya, `refund:${id}:ppt`); } : undefined,
+    }, tugas);
+    res.status(202).json({ ok: true, job: info });
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 

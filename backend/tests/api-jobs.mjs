@@ -77,6 +77,68 @@ try {
   // Proyek tak dikenal → 404
   r = await api(`/api/projects/00000000-0000-0000-0000-000000000000/jobs`);
   cek('antre: proyek tak dikenal 404', r.status === 404, r.status);
+
+  // ---- Antrean OLAH DATA deterministik (SPSS) — tanpa AI ----
+  const csv = 'Responden,X1,X2,Y\n' +
+    Array.from({ length: 12 }, (_, i) => `${i + 1},${3 + (i % 3)},${2 + (i % 3)},${3 + ((i + 1) % 3)}`).join('\n');
+
+  r = await postJson(`/api/projects/${id}/jobs/olah`, { alat: 'xxx', csv });
+  cek('antre olah: alat tak dikenal 400', r.status === 400, r.status);
+
+  r = await postJson(`/api/projects/${id}/jobs/olah`, { alat: 'spss', csv: '' });
+  cek('antre olah: data kosong 400', r.status === 400, r.status);
+
+  r = await postJson(`/api/projects/${id}/jobs/olah`, { alat: 'spss', csv });
+  cek('antre olah: enqueue 202 + job', r.status === 202 && !!r.j.job?.id, { status: r.status, job: r.j.job?.id });
+  const jobOlah = r.j.job?.id;
+
+  // Poll sampai terminal (analisis deterministik cepat).
+  let jr = null;
+  for (let i = 0; i < 80 && jobOlah; i++) {
+    jr = await api(`/api/projects/${id}/jobs/${jobOlah}`);
+    const st = jr.j?.job?.status;
+    if (st === 'selesai' || st === 'gagal' || st === 'dibatal') break;
+    await new Promise((res) => setTimeout(res, 250));
+  }
+  const jOlah = jr?.j?.job;
+  cek('antre olah: selesai', jOlah?.status === 'selesai', jOlah?.status || jr?.status);
+  cek('antre olah: hasil markdown ada', typeof jOlah?.hasil?.markdown === 'string' && jOlah.hasil.markdown.length > 20);
+
+  // Daftar tidak membawa `hasil` (cegah payload besar).
+  const listJobs = await api(`/api/projects/${id}/jobs`);
+  cek('antre olah: daftar tanpa hasil', (listJobs.j.items || []).every((x) => !('hasil' in x)));
+
+  // Unduh hasil non-biner (analisis) → 409 (hanya berkas biner seperti PPTX yang bisa diunduh).
+  r = await api(`/api/projects/${id}/jobs/${jobOlah}/unduh`);
+  cek('antre olah: unduh non-biner 409', r.status === 409, r.status);
+
+  // ---- Kontrak PEMBATALAN ----
+  r = await api(`/api/projects/${id}/jobs/job_tidak_ada`, { method: 'DELETE' });
+  cek('batal: job tak dikenal 404', r.status === 404, r.status);
+
+  r = await postJson(`/api/projects/${id}/jobs/olah`, { alat: 'spss', csv });
+  if (r.status === 402) {
+    log('SKIP batal berjalan: kredit tidak cukup untuk tugas kedua');
+  } else {
+    const jobBatal = r.j.job?.id;
+    cek('batal: enqueue 202 + job', r.status === 202 && !!jobBatal, r.status);
+    r = await api(`/api/projects/${id}/jobs/${jobBatal}`, { method: 'DELETE' });
+    cek('batal: DELETE ok:true + job', r.status === 200 && r.j.ok === true && !!r.j.job, { status: r.status, st: r.j.job?.status });
+    const stBatal = r.j.job?.status;
+    cek('batal: status dibatal/selesai', stBatal === 'dibatal' || stBatal === 'selesai', stBatal);
+    // GET setelah batal tetap konsisten (terminal).
+    const after = await api(`/api/projects/${id}/jobs/${jobBatal}`);
+    const stAfter = after.j?.job?.status;
+    cek('batal: GET konsisten terminal', stAfter === 'dibatal' || stAfter === 'selesai', stAfter);
+  }
+
+  // ---- PPT: validasi tanpa memicu AI ----
+  r = await postJson(`/api/projects/${id}/jobs/ppt`, { materi: 'pendek' });
+  cek('antre ppt: materi < 50 → 400', r.status === 400, r.status);
+
+  // Unduh job tak dikenal → 404
+  r = await api(`/api/projects/${id}/jobs/job_tidak_ada/unduh`);
+  cek('antre: unduh job tak dikenal 404', r.status === 404, r.status);
 } finally {
   const del = await fetch(`${BASE}/api/projects/${id}`, { method: 'DELETE', headers: H });
   log('cleanup', id, 'HTTP', del.status);
