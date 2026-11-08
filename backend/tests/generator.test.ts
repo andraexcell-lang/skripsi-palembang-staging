@@ -34,6 +34,16 @@ cek('skrip memuat FormApp & SpreadsheetApp', skrip.includes('FormApp.create') &&
 cek('skrip memuat data respons', skrip.includes('var DATA =') && skrip.includes('var HEADER ='));
 cek('skrip memuat link form & spreadsheet', skrip.includes('getPublishedUrl') && skrip.includes('ss.getUrl'));
 
+// Regresi: konfigurasi yang dulu gagal (butir banyak, n kecil) harus tetap lulus
+const sulit = generateKuisioner({ n: 78, x1: 11, x2: 12, y: 15 });
+cek('generator lulus pada n=78 & butir 11/12/15', sulit.verifikasi.lulus, sulit.verifikasi);
+
+// Beberapa konfigurasi ekstrem lain
+for (const c of [{ n: 30, x1: 20, x2: 20, y: 20 }, { n: 600, x1: 20, x2: 20, y: 20 }, { n: 45, x1: 3, x2: 15, y: 8 }]) {
+  const r = generateKuisioner(c);
+  cek(`generator lulus n=${c.n} butir ${c.x1}/${c.x2}/${c.y}`, r.verifikasi.lulus, r.verifikasi);
+}
+
 // ---- Data panel EViews ----
 const panel = generatePanelEviews({ entitas: 12, periode: 8, x: 2 });
 cek('panel lulus verifikasi EViews', panel.verifikasi.lulus, panel.verifikasi);

@@ -74,9 +74,12 @@ function buatKandidat(n: number, it: { X1: number; X2: number; Y: number }, seed
 
   const rows: (string | number)[][] = [];
   for (let i = 0; i < n; i++) {
-    const l1 = 3.8 + 0.6 * normal();
-    const l2 = 3.8 + 0.6 * normal();
-    const ly = 0.6 * l1 + 0.45 * l2 + 0.4 * normal();
+    // Sinyal laten diperkuat & noise butir diturunkan (0,30) agar outer loading
+    // SmartPLS tetap > 0,70 walau jumlah butir banyak dan n kecil, tanpa membuat
+    // jawaban menumpuk di ujung skala 1–5 (efek plafon).
+    const l1 = 3.5 + 0.85 * normal();
+    const l2 = 3.5 + 0.85 * normal();
+    const ly = 0.6 * l1 + 0.4 * l2 + 0.35 * normal();
     const lat = { X1: l1, X2: l2, Y: ly } as Record<string, number>;
     const row: (string | number)[] = [i + 1];
     if (demografi) {
@@ -85,7 +88,7 @@ function buatKandidat(n: number, it: { X1: number; X2: number; Y: number }, seed
       row.push(undi(rnd, [0.22, 0.20, 0.44, 0.10, 0.04])); // pendidikan 1..5
     }
     for (const k of ['X1', 'X2', 'Y'] as const) {
-      for (let j = 0; j < it[k]; j++) row.push(clamp15(lat[k] + 0.5 * normal()));
+      for (let j = 0; j < it[k]; j++) row.push(clamp15(lat[k] + 0.3 * normal()));
     }
     rows.push(row);
   }
