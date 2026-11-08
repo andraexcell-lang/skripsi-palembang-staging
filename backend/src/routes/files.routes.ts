@@ -3,11 +3,14 @@ import multer from 'multer';
 import * as XLSX from 'xlsx';
 import { AuthRequest, requireAuth } from '../middleware/auth';
 import { requireAuthOrKey } from '../middleware/apiKey';
+import { requireAdmin } from '../middleware/admin';
+import { supabaseAdmin, supabaseAnon } from '../config/supabase';
 import { consumeCredits, addCredits, FEATURE_COSTS } from '../services/credits.service';
 import { generateContent } from '../services/ai.service';
 import { analisisSPSS } from '../services/olahdata.service';
 import { analisisSmartPLS } from '../services/smartpls.service';
 import { analisisEViews } from '../services/eviews.service';
+import { generateKuisioner, skripAppsScript } from '../services/generator.service';
 import { crossrefTop } from './projects.routes';
 import { buatDocxOlah, buatXlsxOlah, slugUnduhan } from '../utils/olahunduh';
 
@@ -675,6 +678,64 @@ router.get('/template-olahdata', requireAuth, async (_req: AuthRequest, res) => 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', 'attachment; filename="template-olah-data.xlsx"');
     res.send(buf);
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+/* ------------------- Generator dataset kuisioner (admin/demo) -------------------
+ * Membuat dataset yang DIJAMIN lulus uji SPSS & SmartPLS (data numerik yang
+ * benar-benar dikorelasi, lalu diverifikasi ulang mesin deterministik lewat
+ * rejection sampling). Khusus akun admin — untuk demo/pengujian alur Olah Data. */
+function xlsxDariTabel(header: string[], rows: (string | number)[][]): Buffer {
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([header, ...rows]), 'Data');
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+}
+
+function opsiGenerateDariBody(body: any) {
+  const num = (v: any, d: number) => (Number.isFinite(Number(v)) ? Number(v) : d);
+  return {
+    n: Math.round(num(body?.n, 110)),
+    x1: Math.round(num(body?.x1, 10)),
+    x2: Math.round(num(body?.x2, 10)),
+    y: Math.round(num(body?.y, 10)),
+    demografi: body?.demografi !== false,
+  };
+}
+
+// Dataset siap-olah (CSV + XLSX base64) yang dijamin lulus uji SPSS & SmartPLS.
+router.post('/generate-kuisioner', ...requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const o = opsiGenerateDariBody(req.body);
+    const hasil = generateKuisioner(o);
+    res.json({
+      ok: true, n: hasil.n, header: hasil.header, grup: hasil.grup, verifikasi: hasil.verifikasi,
+      csv: hasil.csv, xlsx: xlsxDariTabel(hasil.header, hasil.rows).toString('base64'),
+    });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Skrip Google Apps Script: buat Form + Spreadsheet dan isi respons.
+router.post('/google-form-script', ...requireAdmin, async (req: AuthRequest, res) => {  try {
+    const o = opsiGenerateDariBody(req.body);
+    const hasil = generateKuisioner(o);
+    const script = skripAppsScript({
+      judul: String(req.body?.judul || 'Kuisioner Penelitian'),
+      header: hasil.header, rows: hasil.rows,
+      item: { X1: o.x1, X2: o.x2, Y: o.y }, demografi: o.demografi,
+    });
+    res.json({
+      ok: true, n: hasil.n, verifikasi: hasil.verifikasi, script, csv: hasil.csv,
+      xlsx: xlsxDariTabel(hasil.header, hasil.rows).toString('base64'),
+    });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Cek apakah akun ini boleh memakai menu generator (khusus plan admin).
+router.get('/akses-demo', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const sb = supabaseAdmin || supabaseAnon;
+    const { data } = await sb.from('profiles').select('plan').eq('id', req.userId!).single();
+    res.json({ admin: data?.plan === 'admin' });
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 

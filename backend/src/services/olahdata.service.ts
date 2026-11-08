@@ -17,6 +17,7 @@ export interface HasilOlahData {
   angka: Record<string, any>;
   markdown: string;
   ringkas: string;
+  demografi?: DistDemografi[];
   peringatan?: string;
 }
 
@@ -83,6 +84,54 @@ export function parseTabelPenuh(teks: string): TabelPenuh {
   };
 }
 
+/* ------------------- Karakteristik Responden (Demografi) ------------------- */
+export interface DistDemografi {
+  /** Judul kategori, mis. "Jenis Kelamin". */
+  label: string;
+  /** Nama kolom sumber pada data mentah. */
+  kolom: string;
+  baris: { kategori: string; frekuensi: number; persen: number }[];
+  total: number;
+}
+
+/** Pola nama kolom demografi + peta kode→label (bila data memakai kode angka). */
+const DEMOGRAFI_POLA: { pola: RegExp; label: string; peta?: Record<string, string> }[] = [
+  { pola: /jenis[_\s-]?kelamin|\bkelamin\b|gender|\bsex\b|laki.?laki|perempuan/i, label: 'Jenis Kelamin', peta: { '1': 'Laki-laki', '2': 'Perempuan' } },
+  { pola: /\busia\b|\bumur\b|\bage\b|kelompok[_\s-]?usia/i, label: 'Usia', peta: { '1': '< 25 tahun', '2': '25–34 tahun', '3': '35–44 tahun', '4': '45–54 tahun', '5': '≥ 55 tahun' } },
+  { pola: /pendidikan|education|kualifikasi|ijazah|tingkat.?pendidikan/i, label: 'Pendidikan', peta: { '1': 'SMA/SMK', '2': 'D3', '3': 'S1', '4': 'S2', '5': 'S3' } },
+  { pola: /masa[_\s-]?kerja|pengalaman[_\s-]?kerja|tenure|masa[_\s-]?bakti|lama.?kerja/i, label: 'Masa Kerja', peta: { '1': '< 5 tahun', '2': '5–10 tahun', '3': '> 10 tahun' } },
+];
+
+/** Susun distribusi frekuensi & persentase tiap kolom demografi yang dikenali. */
+export function demografiDariTabel(t: TabelPenuh): DistDemografi[] {
+  const hasil: DistDemografi[] = [];
+  const cocok = (pola: RegExp, nama: string) => pola.test(nama) || pola.test(String(nama || '').toLowerCase().replace(/[^a-z0-9]/g, ''));
+  for (const d of DEMOGRAFI_POLA) {
+    const kat = t.kategorikal.find((c) => cocok(d.pola, c.nama));
+    const num = kat ? null : t.numerik.find((c) => cocok(d.pola, c.nama));
+    const kolom = kat?.nama ?? num?.nama;
+    if (!kolom) continue;
+    const nilai = (kat ? kat.data : num!.data.map((v) => String(v))).map((v) => String(v).trim());
+    const freq = new Map<string, number>();
+    for (const v of nilai) if (v) freq.set(v, (freq.get(v) || 0) + 1);
+    const total = [...freq.values()].reduce((a, b) => a + b, 0);
+    if (!total) continue;
+    const ambil = (k: string) => (d.peta && d.peta[k]) || k;
+    let entri = [...freq.entries()].map(([k, c]) => ({ kategori: ambil(k), frekuensi: c, persen: +((c / total) * 100).toFixed(1) }));
+    if (d.peta) {
+      const urut = Object.keys(d.peta).map((k) => d.peta![k]);
+      entri = entri.sort((a, b) => {
+        const ia = urut.indexOf(a.kategori), ib = urut.indexOf(b.kategori);
+        return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
+      });
+    } else {
+      entri = entri.sort((a, b) => b.frekuensi - a.frekuensi);
+    }
+    hasil.push({ label: d.label, kolom, baris: entri, total });
+  }
+  return hasil;
+}
+
 /** Deteksi pengelompokan variabel dari nama kolom (X1, X2, M, Z, Y ...). */
 export function deteksiVariabel(kolom: Kolom[]): Record<string, string[]> {
   const grup: Record<string, string[]> = {};
@@ -109,6 +158,10 @@ export function analisisSPSS(teks: string, mapping?: Record<string, string[]>): 
   if (!kolom.length || n < 3) {
     throw new Error(`Data tidak terbaca atau terlalu kecil (n=${n}, kolom numerik=${kolom.length}). Perlu ≥3 responden & kolom angka.`);
   }
+
+  // Karakteristik responden (demografi) — diambil dari kolom kategorikal/kode pada data mentah.
+  let demografi: DistDemografi[] = [];
+  try { demografi = demografiDariTabel(parseTabelPenuh(teks)); } catch { demografi = []; }
 
   // Pemetaan variabel: pakai `mapping` bila diberikan, jika tidak deteksi otomatis.
   let grup: Record<string, string[]> = {};
@@ -174,6 +227,7 @@ export function analisisSPSS(teks: string, mapping?: Record<string, string[]>): 
   const angka: Record<string, any> = {
     n, variabel: keys, yKey, prediktor,
     deskriptif: deskriptifTotal,
+    demografi,
     item: itemStat,
     reliabilitas,
     vif: Object.fromEntries(prediktor.map((k, j) => [k, vifs[j] ?? null])),
@@ -189,6 +243,16 @@ export function analisisSPSS(teks: string, mapping?: Record<string, string[]>): 
   // ---------------- Markdown (siap tempel & siap prompt Bab IV) ----------------
   const md: string[] = [];
   md.push(`**Olah Data SPSS (deterministik, n=${n})** — angka dihitung sistem, bukan dikarang AI.`);
+
+  if (demografi.length) {
+    md.push('\n#### Karakteristik Responden (Distribusi Frekuensi & Persentase)');
+    for (const d of demografi) {
+      md.push(`\n**${d.label}** (kolom: ${d.kolom})`);
+      md.push(tabelMd([d.label, 'Frekuensi', 'Persentase (%)'],
+        [...d.baris.map((b) => [b.kategori, b.frekuensi, b.persen]), ['Total', d.total, 100]]));
+    }
+  }
+
   md.push('\n#### Analisis Statistik Deskriptif (total skor)');
   md.push(tabelMd(['Variabel', 'N', 'Mean', 'SD', 'Min', 'Maks'],
     keys.map((k) => [k, n, f3(deskriptifTotal[k].mean), f3(deskriptifTotal[k].sd), deskriptifTotal[k].min, deskriptifTotal[k].max])));
@@ -223,5 +287,5 @@ export function analisisSPSS(teks: string, mapping?: Record<string, string[]>): 
     : `Deskriptif ${keys.join(', ')} (n=${n}); regresi belum bisa dijalankan`;
 
   const peringatan = keys.length < 2 ? 'Hanya satu kelompok variabel terdeteksi.' : undefined;
-  return { n, variabel: keys, yKey, prediktor, angka, markdown: md.join('\n'), ringkas, peringatan };
+  return { n, variabel: keys, yKey, prediktor, angka, markdown: md.join('\n'), ringkas, demografi, peringatan };
 }

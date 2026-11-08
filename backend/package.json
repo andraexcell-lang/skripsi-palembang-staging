@@ -7,8 +7,8 @@
     "node": "22.x"
   },
   "scripts": {
-    "test": "tsx tests/statistik.test.ts && tsx tests/smartpls.test.ts && tsx tests/eviews.test.ts && tsx tests/spsslanjutan.test.ts && tsx tests/jobqueue.test.ts",
-    "test:api": "node tests/api-olahdata.mjs && node tests/api-guardrail-metode.mjs && node tests/api-smartpls.mjs && node tests/api-eviews.mjs && node tests/api-spsslanjutan.mjs && node tests/api-jobs.mjs",
+    "test": "tsx tests/statistik.test.ts && tsx tests/smartpls.test.ts && tsx tests/eviews.test.ts && tsx tests/spsslanjutan.test.ts && tsx tests/generator.test.ts && tsx tests/jobqueue.test.ts",
+    "test:api": "node tests/api-olahdata.mjs && node tests/api-guardrail-metode.mjs && node tests/api-smartpls.mjs && node tests/api-eviews.mjs && node tests/api-spsslanjutan.mjs && node tests/api-generator.mjs && node tests/api-jobs.mjs",
     "start": "node dist/index.js",
     "build": "node ./node_modules/typescript/bin/tsc",
     "dev": "npx tsx watch src/index.ts"

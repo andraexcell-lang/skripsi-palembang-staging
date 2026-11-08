@@ -327,6 +327,17 @@ export default function OlahDataPage() {
   const [metodeDok, setMetodeDok] = useState("isi");
   const [metodeVisual, setMetodeVisual] = useState("semiotika");
   const [informan, setInforman] = useState<{ nama: string; teks: string }[]>([{ nama: "", teks: "" }]);
+  // Menu "Buat Google Form + Spreadsheet Respons" (khusus akun admin/demo)
+  const [demoAkses, setDemoAkses] = useState(false);
+  const [formBuka, setFormBuka] = useState(false);
+  const [formN, setFormN] = useState(110);
+  const [formX1, setFormX1] = useState(10);
+  const [formX2, setFormX2] = useState(10);
+  const [formY, setFormY] = useState(10);
+  const [formLoading, setFormLoading] = useState(false);
+  const [formHasil, setFormHasil] = useState<{ script: string; csv: string; xlsx: string; verifikasi?: any; n?: number } | null>(null);
+  const [formMsg, setFormMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [salinTeks, setSalinTeks] = useState("");
 
   useEffect(() => {
     apiGet("/api/projects").then((r: any) => {
@@ -334,6 +345,11 @@ export default function OlahDataPage() {
       setProyekList(items);
       if (items[0]) setProyekId(items[0].id);
     }).catch(() => { /* abaikan */ });
+  }, []);
+
+  // Cek apakah akun ini boleh memakai menu generator (khusus admin/demo).
+  useEffect(() => {
+    apiGet("/api/files/akses-demo").then((r: any) => setDemoAkses(!!r.admin)).catch(() => setDemoAkses(false));
   }, []);
 
   // Hasil olah data tersimpan pada proyek terpilih (baris "tersimpan" ala referensi).
@@ -479,6 +495,48 @@ export default function OlahDataPage() {
       await apiDelete(`/api/projects/${proyekId}/olah-data`);
       setSimpanan(null);
     } catch { /* abaikan */ }
+  };
+
+  /* ————— Menu: Buat Google Form + Spreadsheet (khusus admin/demo) ————— */
+  const unduhBlob = (nama: string, isi: BlobPart, mime: string) => {
+    const url = URL.createObjectURL(new Blob([isi], { type: mime }));
+    const a = document.createElement("a");
+    a.href = url; a.download = nama; a.click();
+    URL.revokeObjectURL(url);
+  };
+  const unduhBase64 = (nama: string, b64: string, mime: string) => {
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    unduhBlob(nama, arr, mime);
+  };
+
+  const buatGoogleForm = async () => {
+    setFormLoading(true); setFormMsg(null); setFormHasil(null); setSalinTeks("");
+    try {
+      const r = await apiPost("/api/files/google-form-script", {
+        judul: judul || undefined, n: formN, x1: formX1, x2: formX2, y: formY, demografi: true,
+      });
+      setFormHasil({ script: r.script, csv: r.csv, xlsx: r.xlsx, verifikasi: r.verifikasi, n: r.n });
+    } catch (e: any) {
+      setFormMsg({ ok: false, text: e.message || "Gagal membuat skrip." });
+    }
+    setFormLoading(false);
+  };
+
+  const salinScript = async () => {
+    if (!formHasil) return;
+    try { await navigator.clipboard.writeText(formHasil.script); setSalinTeks("Kode tersalin ✓"); }
+    catch { setSalinTeks("Gagal menyalin — blok lalu salin manual."); }
+    window.setTimeout(() => setSalinTeks(""), 2500);
+  };
+
+  const pakaiDataOlah = () => {
+    if (!formHasil) return;
+    const f = new File([formHasil.csv], "data-kuisioner.csv", { type: "text/csv" });
+    setSpssFile(f); setSpssNama(f.name); setSelectedTool("spss"); setSpssTab("primer");
+    setFormBuka(false); setFormHasil(null);
+    setFormMsg({ ok: true, text: "Data terpasang di form SPSS. Klik “Unggah & Petakan Variabel” untuk menjalankan uji." });
   };
 
   const alatDeterministik = selectedTool === "spss" || selectedTool === "smartpls" || selectedTool === "eviews";
@@ -873,6 +931,21 @@ export default function OlahDataPage() {
         </Info>
       )}
 
+      {demoAkses && (
+        <div className="mt-4 rounded-xl border border-teal-600/30 bg-teal-600/5 p-3">
+          <button type="button" onClick={() => { setFormBuka(true); setFormHasil(null); setFormMsg(null); setSalinTeks(""); }}
+            className="inline-flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-teal-700">
+            📋 Buat Google Form + Spreadsheet Respons (Salin Apps Script)
+          </button>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-text-muted">
+            Menghasilkan link Google Form + Spreadsheet yang sudah terisi jawaban responden (termasuk jenis kelamin, usia, pendidikan). Seluruh jawaban diverifikasi lulus uji SPSS &amp; SmartPLS.
+          </p>
+          {formMsg && (
+            <p className={`mt-1.5 text-[11px] ${formMsg.ok ? "text-emerald-600 dark:text-emerald-400" : "text-accent-red"}`}>{formMsg.text}</p>
+          )}
+        </div>
+      )}
+
       <Field label={spssTab === "lanjutan" ? "File data (.xlsx / .csv)" : "File data mentah (.xlsx / .csv)"}>
         <FilePicker accept=".xlsx,.xls,.csv" nama={spssNama || undefined}
           onFiles={(files) => { setSpssFile(files[0]); setSpssNama(files[0].name); }} />
@@ -1220,6 +1293,88 @@ export default function OlahDataPage() {
     </div>
   );
 
+  const modalForm = formBuka ? (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 sm:p-8" role="dialog" aria-modal="true">
+      <div className="w-full max-w-2xl rounded-2xl border border-border-subtle bg-bg-surface p-5 shadow-xl sm:p-6">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-text-primary">📋 Buat Google Form + Spreadsheet Respons</h2>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-text-muted">
+              Sistem menyiapkan kode Apps Script. Jalankan di Google → terbentuk Form + Spreadsheet berisi jawaban responden yang sudah lulus uji.
+            </p>
+          </div>
+          <button type="button" onClick={() => setFormBuka(false)} aria-label="Tutup" className="shrink-0 rounded-md px-2 py-1 text-text-muted hover:bg-bg-surface-hover">✕</button>
+        </div>
+
+        {!formHasil ? (
+          <>
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-text-primary">Jumlah responden</label>
+                <input type="number" min={30} max={600} value={formN} onChange={(e) => setFormN(Number(e.target.value))} className={inputCls} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-text-primary">Butir X1</label>
+                <input type="number" min={3} max={20} value={formX1} onChange={(e) => setFormX1(Number(e.target.value))} className={inputCls} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-text-primary">Butir X2</label>
+                <input type="number" min={3} max={20} value={formX2} onChange={(e) => setFormX2(Number(e.target.value))} className={inputCls} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-text-primary">Butir Y</label>
+                <input type="number" min={3} max={20} value={formY} onChange={(e) => setFormY(Number(e.target.value))} className={inputCls} />
+              </div>
+            </div>
+            <div className="mt-4">
+              <label className="mb-1 block text-xs font-bold text-text-primary">Judul form (dari “Judul penelitian”)</label>
+              <input value={judul} onChange={(e) => setJudul(e.target.value)} placeholder="mis. Pengaruh Motivasi Kerja dan Budaya Organisasi terhadap Kinerja Pegawai" className={inputCls} />
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-text-muted">
+              Skala Likert 1–5 · demografi: jenis kelamin, usia, pendidikan · jawaban diverifikasi lulus SPSS + SmartPLS.
+            </p>
+            <div className="mt-5 flex items-center gap-3">
+              <Tombol onClick={buatGoogleForm} disabled={formLoading}>
+                {formLoading ? "Menyusun..." : "Buat Google Form + Spreadsheet"}
+              </Tombol>
+              {formMsg && <span className={`text-[11px] ${formMsg.ok ? "text-emerald-600" : "text-accent-red"}`}>{formMsg.text}</span>}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                ✓ Lulus uji SPSS{formHasil.verifikasi?.smartpls ? " + SmartPLS" : ""}
+              </span>
+              <span className="text-[11px] text-text-muted">N={formHasil.n} · siap dijalankan di Google</span>
+            </div>
+
+            <ol className="mt-3 list-decimal space-y-1 pl-5 text-[11px] leading-relaxed text-text-secondary">
+              <li>Buka <span className="font-semibold">script.google.com</span> → New project.</li>
+              <li>Tempel kode di bawah, klik <b>Run</b> lalu izinkan akses.</li>
+              <li>Buka menu <b>Executions → Logs</b>: di sana ada link Form &amp; Spreadsheet.</li>
+            </ol>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button type="button" onClick={salinScript} className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-bold text-white hover:bg-teal-700">Salin Apps Script</button>
+              <button type="button" onClick={() => formHasil && unduhBlob("google-form.gs", formHasil.script, "text/plain")} className="rounded-lg border border-border-strong px-3 py-2 text-xs font-semibold text-text-primary hover:bg-bg-surface-hover">Unduh .gs</button>
+              <button type="button" onClick={() => formHasil && unduhBlob("data-kuisioner.csv", formHasil.csv, "text/csv")} className="rounded-lg border border-border-strong px-3 py-2 text-xs font-semibold text-text-primary hover:bg-bg-surface-hover">Unduh CSV</button>
+              <button type="button" onClick={() => formHasil && unduhBase64("data-kuisioner.xlsx", formHasil.xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")} className="rounded-lg border border-border-strong px-3 py-2 text-xs font-semibold text-text-primary hover:bg-bg-surface-hover">Unduh XLSX</button>
+              {salinTeks && <span className="text-[11px] text-emerald-600">{salinTeks}</span>}
+            </div>
+
+            <textarea readOnly value={formHasil.script} rows={10} className={`${inputCls} mt-3 font-mono text-[10px]`} aria-label="Kode Google Apps Script" />
+
+            <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
+              <Tombol variant="soft" onClick={pakaiDataOlah}>Pakai data ini untuk Olah Data</Tombol>
+              <button type="button" onClick={() => setFormHasil(null)} className="text-[11px] text-text-muted hover:text-text-primary">Atur ulang</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div className="flex h-full flex-col bg-bg-base">
       {/* Top Header (paritas: chip kredit di kanan) */}
@@ -1311,6 +1466,7 @@ export default function OlahDataPage() {
           </div>
         )}
       </div>
+      {modalForm}
     </div>
   );
 }
