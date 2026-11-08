@@ -2,8 +2,9 @@
  * Uji generator dataset (khusus admin/demo): data harus lulus SPSS + SmartPLS.
  * Jalankan: `tsx tests/generator.test.ts` di folder backend.
  */
-import { generateKuisioner, skripAppsScript } from '../src/services/generator.service';
+import { generateKuisioner, generatePanelEviews, skripAppsScript } from '../src/services/generator.service';
 import { analisisSPSS } from '../src/services/olahdata.service';
+import { analisisEViews } from '../src/services/eviews.service';
 
 let gagal = 0;
 const cek = (nama: string, syarat: boolean, nilai?: unknown) => {
@@ -32,6 +33,17 @@ const skrip = skripAppsScript({ judul: 'Pengaruh X terhadap Y', header: hasil.he
 cek('skrip memuat FormApp & SpreadsheetApp', skrip.includes('FormApp.create') && skrip.includes('SpreadsheetApp.create'));
 cek('skrip memuat data respons', skrip.includes('var DATA =') && skrip.includes('var HEADER ='));
 cek('skrip memuat link form & spreadsheet', skrip.includes('getPublishedUrl') && skrip.includes('ss.getUrl'));
+
+// ---- Data panel EViews ----
+const panel = generatePanelEviews({ entitas: 12, periode: 8, x: 2 });
+cek('panel lulus verifikasi EViews', panel.verifikasi.lulus, panel.verifikasi);
+cek('panel baris = entitas × periode', panel.rows.length === 96, panel.rows.length);
+cek('header panel (id, tahun, X, Y)', panel.header[0] === 'id' && panel.header[1] === 'tahun' && panel.header.includes('Y'), panel.header);
+const ev = analisisEViews(panel.csv, { entity: 'id', time: 'tahun', y: 'Y' });
+cek('model panel FEM/REM (bukan Pooled)', /Fixed|Random/.test(ev.angka.model), ev.angka.model);
+cek('Chow signifikan', ev.angka.chow.sig, ev.angka.chow);
+cek('ADF semua variabel stasioner', Object.values(ev.angka.unitRoot as Record<string, any>).every((u: any) => u && u.stasioner));
+cek('residual pooled normal', ev.angka.normalitas.sig > 0.05, ev.angka.normalitas);
 
 console.log(`\n${gagal === 0 ? 'SEMUA UJI GENERATOR LULUS ✅' : `ADA ${gagal} UJI GAGAL ❌`}`);
 process.exit(gagal === 0 ? 0 : 1);

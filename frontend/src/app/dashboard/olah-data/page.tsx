@@ -338,6 +338,15 @@ export default function OlahDataPage() {
   const [formHasil, setFormHasil] = useState<{ script: string; csv: string; xlsx: string; verifikasi?: any; n?: number } | null>(null);
   const [formMsg, setFormMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [salinTeks, setSalinTeks] = useState("");
+  const [formTarget, setFormTarget] = useState<"spss" | "smartpls">("spss");
+  // Menu generator data panel EViews (khusus akun admin/demo)
+  const [panelBuka, setPanelBuka] = useState(false);
+  const [panelEntitas, setPanelEntitas] = useState(12);
+  const [panelPeriode, setPanelPeriode] = useState(8);
+  const [panelX, setPanelX] = useState(2);
+  const [panelLoading, setPanelLoading] = useState(false);
+  const [panelHasil, setPanelHasil] = useState<{ csv: string; xlsx: string; verifikasi?: any; n?: number } | null>(null);
+  const [panelMsg, setPanelMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     apiGet("/api/projects").then((r: any) => {
@@ -534,9 +543,28 @@ export default function OlahDataPage() {
   const pakaiDataOlah = () => {
     if (!formHasil) return;
     const f = new File([formHasil.csv], "data-kuisioner.csv", { type: "text/csv" });
-    setSpssFile(f); setSpssNama(f.name); setSelectedTool("spss"); setSpssTab("primer");
+    setSpssFile(f); setSpssNama(f.name); setSelectedTool(formTarget); setSpssTab("primer");
     setFormBuka(false); setFormHasil(null);
-    setFormMsg({ ok: true, text: "Data terpasang di form SPSS. Klik “Unggah & Petakan Variabel” untuk menjalankan uji." });
+    setFormMsg({ ok: true, text: `Data terpasang di form ${formTarget === "smartpls" ? "SmartPLS" : "SPSS"}. Klik tombol unggah untuk menjalankan uji.` });
+  };
+
+  const buatPanel = async () => {
+    setPanelLoading(true); setPanelMsg(null); setPanelHasil(null);
+    try {
+      const r = await apiPost("/api/files/generate-panel", { entitas: panelEntitas, periode: panelPeriode, x: panelX });
+      setPanelHasil({ csv: r.csv, xlsx: r.xlsx, verifikasi: r.verifikasi, n: r.n });
+    } catch (e: any) {
+      setPanelMsg({ ok: false, text: e.message || "Gagal membuat data panel." });
+    }
+    setPanelLoading(false);
+  };
+
+  const pakaiDataPanel = () => {
+    if (!panelHasil) return;
+    const f = new File([panelHasil.csv], "data-panel.csv", { type: "text/csv" });
+    setSpssFile(f); setSpssNama(f.name); setSelectedTool("eviews"); setSpssTab("primer");
+    setPanelBuka(false); setPanelHasil(null);
+    setPanelMsg({ ok: true, text: "Data panel terpasang. Klik “Unggah & Periksa Variabel” untuk menjalankan uji." });
   };
 
   const alatDeterministik = selectedTool === "spss" || selectedTool === "smartpls" || selectedTool === "eviews";
@@ -933,14 +961,14 @@ export default function OlahDataPage() {
 
       {demoAkses && (
         <div className="mt-4 rounded-xl border border-teal-600/30 bg-teal-600/5 p-3">
-          <button type="button" onClick={() => { setFormBuka(true); setFormHasil(null); setFormMsg(null); setSalinTeks(""); }}
+          <button type="button" onClick={() => { setFormTarget("spss"); setFormBuka(true); setFormHasil(null); setFormMsg(null); setSalinTeks(""); }}
             className="inline-flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-teal-700">
             📋 Buat Google Form + Spreadsheet Respons (Salin Apps Script)
           </button>
           <p className="mt-1.5 text-[11px] leading-relaxed text-text-muted">
             Menghasilkan link Google Form + Spreadsheet yang sudah terisi jawaban responden (termasuk jenis kelamin, usia, pendidikan). Seluruh jawaban diverifikasi lulus uji SPSS &amp; SmartPLS.
           </p>
-          {formMsg && (
+          {formMsg && formTarget === "spss" && (
             <p className={`mt-1.5 text-[11px] ${formMsg.ok ? "text-emerald-600 dark:text-emerald-400" : "text-accent-red"}`}>{formMsg.text}</p>
           )}
         </div>
@@ -1098,6 +1126,21 @@ export default function OlahDataPage() {
       <Info tone="blue">
         🔀 <b>Format Excel:</b> baris 1 = nama kolom indikator per konstruk (mis. X1.1, X1.2, …, Z.1, …, Y.1, …), baris berikutnya = jawaban tiap responden. Cocok untuk model dengan <b>variabel mediasi/intervening maupun moderasi</b> — panah antar-konstruk kamu tentukan sendiri di langkah berikutnya. Hasil: outer loadings, reliabilitas (alpha, rho_A, CR, AVE), validitas diskriminan (Fornell-Larcker, cross-loadings, HTMT), inner VIF, path coefficients + bootstrap, mediasi (VAF), moderasi (efek interaksi), R², f², Q², SRMR.
       </Info>
+      {demoAkses && (
+        <div className="mt-4 rounded-xl border border-teal-600/30 bg-teal-600/5 p-3">
+          <button type="button" onClick={() => { setFormTarget("smartpls"); setFormBuka(true); setFormHasil(null); setFormMsg(null); setSalinTeks(""); }}
+            className="inline-flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-teal-700">
+            📋 Buat Google Form + Spreadsheet Respons (Salin Apps Script)
+          </button>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-text-muted">
+            Menghasilkan link Google Form + Spreadsheet yang sudah terisi jawaban responden. Data diverifikasi lulus uji SmartPLS (outer/inner model, AVE, HTMT, path coefficients).
+          </p>
+          {formMsg && formTarget === "smartpls" && (
+            <p className={`mt-1.5 text-[11px] ${formMsg.ok ? "text-emerald-600 dark:text-emerald-400" : "text-accent-red"}`}>{formMsg.text}</p>
+          )}
+        </div>
+      )}
+
       <Field label="File data mentah (.xlsx / .csv)">
         <FilePicker accept=".xlsx,.xls,.csv" nama={spssNama || undefined}
           onFiles={(files) => { setSpssFile(files[0]); setSpssNama(files[0].name); }} />
@@ -1129,6 +1172,21 @@ export default function OlahDataPage() {
       <Info tone="blue">
         📊 <b>Format Excel (format long):</b> satu baris = satu observasi. Data panel: Kode Emiten | Tahun | DER | CR | ROA (tiap emiten mengulang tiap tahun). Runtun waktu: Tahun | Inflasi | Kurs | IHSG. Hasil data panel: estimasi <b>CEM, FEM, REM</b>, uji <b>Chow, Hausman, Lagrange Multiplier</b>, model terpilih, asumsi klasik (Jarque-Bera, korelasi/VIF, Glejser, Durbin-Watson), uji t, uji F, R². Runtun waktu: uji stasioneritas <b>ADF</b>, Breusch-Godfrey, Breusch-Pagan-Godfrey. Opsi Ln untuk variabel bernilai besar (total aset). Ada variabel mediasi/intervening? Tandai <b>Peran: Mediator</b> → analisis jalur (dua persamaan subkultur + uji Sobel). <button onClick={downloadTemplate} className="font-semibold text-brand-primary hover:underline">Unduh template →</button>
       </Info>
+      {demoAkses && (
+        <div className="mt-4 rounded-xl border border-teal-600/30 bg-teal-600/5 p-3">
+          <button type="button" onClick={() => { setPanelBuka(true); setPanelHasil(null); setPanelMsg(null); }}
+            className="inline-flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-teal-700">
+            📊 Buat Data Panel EViews (Lulus Uji)
+          </button>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-text-muted">
+            Menghasilkan data panel (entitas × periode) yang diverifikasi lulus uji Chow/Hausman/LM, stasioneritas ADF, asumsi klasik, dan koefisien signifikan.
+          </p>
+          {panelMsg && (
+            <p className={`mt-1.5 text-[11px] ${panelMsg.ok ? "text-emerald-600 dark:text-emerald-400" : "text-accent-red"}`}>{panelMsg.text}</p>
+          )}
+        </div>
+      )}
+
       <Field label="File data (.xlsx / .csv)">
         <FilePicker accept=".xlsx,.xls,.csv" nama={spssNama || undefined}
           onFiles={(files) => { setSpssFile(files[0]); setSpssNama(files[0].name); }} />
@@ -1298,7 +1356,7 @@ export default function OlahDataPage() {
       <div className="w-full max-w-2xl rounded-2xl border border-border-subtle bg-bg-surface p-5 shadow-xl sm:p-6">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-text-primary">📋 Buat Google Form + Spreadsheet Respons</h2>
+            <h2 className="text-base font-bold text-text-primary">📋 Buat Google Form + Spreadsheet Respons{formTarget === "smartpls" ? " (SmartPLS)" : " (SPSS)"}</h2>
             <p className="mt-0.5 text-[11px] leading-relaxed text-text-muted">
               Sistem menyiapkan kode Apps Script. Jalankan di Google → terbentuk Form + Spreadsheet berisi jawaban responden yang sudah lulus uji.
             </p>
@@ -1368,6 +1426,78 @@ export default function OlahDataPage() {
             <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
               <Tombol variant="soft" onClick={pakaiDataOlah}>Pakai data ini untuk Olah Data</Tombol>
               <button type="button" onClick={() => setFormHasil(null)} className="text-[11px] text-text-muted hover:text-text-primary">Atur ulang</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  ) : null;
+
+  const modalPanel = panelBuka ? (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 sm:p-8" role="dialog" aria-modal="true">
+      <div className="w-full max-w-2xl rounded-2xl border border-border-subtle bg-bg-surface p-5 shadow-xl sm:p-6">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-text-primary">📊 Buat Data Panel EViews (Lulus Uji)</h2>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-text-muted">
+              Sistem menyusun data panel (entitas × periode) yang diverifikasi lulus uji Chow/Hausman/LM, stasioneritas ADF, asumsi klasik, dan koefisien signifikan.
+            </p>
+          </div>
+          <button type="button" onClick={() => setPanelBuka(false)} aria-label="Tutup" className="shrink-0 rounded-md px-2 py-1 text-text-muted hover:bg-bg-surface-hover">✕</button>
+        </div>
+
+        {!panelHasil ? (
+          <>
+            <div className="mt-4 grid grid-cols-3 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-text-primary">Jumlah entitas</label>
+                <input type="number" min={3} max={60} value={panelEntitas} onChange={(e) => setPanelEntitas(Number(e.target.value))} className={inputCls} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-text-primary">Jumlah periode</label>
+                <input type="number" min={6} max={24} value={panelPeriode} onChange={(e) => setPanelPeriode(Number(e.target.value))} className={inputCls} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-text-primary">Jumlah prediktor</label>
+                <input type="number" min={1} max={5} value={panelX} onChange={(e) => setPanelX(Number(e.target.value))} className={inputCls} />
+              </div>
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-text-muted">
+              Struktur kolom <span className="font-mono">id, tahun, X1…, Y</span> · model panel terpilih otomatis (CEM/FEM/REM) · siap diunggah ke Olah Data EViews.
+            </p>
+            <div className="mt-5 flex items-center gap-3">
+              <Tombol onClick={buatPanel} disabled={panelLoading}>
+                {panelLoading ? "Menyusun..." : "Buat Data Panel"}
+              </Tombol>
+              {panelMsg && <span className={`text-[11px] ${panelMsg.ok ? "text-emerald-600" : "text-accent-red"}`}>{panelMsg.text}</span>}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                ✓ Lulus uji EViews
+              </span>
+              <span className="text-[11px] text-text-muted">
+                N={panelHasil.n} · {panelEntitas} entitas × {panelPeriode} periode
+                {panelHasil.verifikasi?.model ? ` · model terpilih: ${panelHasil.verifikasi.model}` : ""}
+              </span>
+            </div>
+
+            {Array.isArray(panelHasil.verifikasi?.catatan) && panelHasil.verifikasi.catatan.length > 0 && (
+              <p className="mt-2 text-[11px] text-amber-600 dark:text-amber-400">{panelHasil.verifikasi.catatan.join(" · ")}</p>
+            )}
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => panelHasil && unduhBlob("data-panel.csv", panelHasil.csv, "text/csv")} className="rounded-lg border border-border-strong px-3 py-2 text-xs font-semibold text-text-primary hover:bg-bg-surface-hover">Unduh CSV</button>
+              <button type="button" onClick={() => panelHasil && unduhBase64("data-panel.xlsx", panelHasil.xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")} className="rounded-lg border border-border-strong px-3 py-2 text-xs font-semibold text-text-primary hover:bg-bg-surface-hover">Unduh XLSX</button>
+            </div>
+
+            <textarea readOnly value={panelHasil.csv} rows={8} className={`${inputCls} mt-3 font-mono text-[10px]`} aria-label="Pratinjau data panel (CSV)" />
+
+            <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border-subtle pt-4">
+              <Tombol variant="soft" onClick={pakaiDataPanel}>Pakai data ini untuk Olah Data</Tombol>
+              <button type="button" onClick={() => setPanelHasil(null)} className="text-[11px] text-text-muted hover:text-text-primary">Atur ulang</button>
             </div>
           </>
         )}
@@ -1467,6 +1597,7 @@ export default function OlahDataPage() {
         )}
       </div>
       {modalForm}
+      {modalPanel}
     </div>
   );
 }

@@ -57,5 +57,12 @@ cek('google-form-script ok', gf.status === 200 && typeof gf.body?.script === 'st
 cek('skrip memuat FormApp + SpreadsheetApp', /FormApp\.create/.test(gf.body?.script || '') && /SpreadsheetApp\.create/.test(gf.body?.script || ''));
 cek('skrip memuat data respons', /var DATA =/.test(gf.body?.script || ''));
 
+const panel = await api('/api/files/generate-panel', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ entitas: 12, periode: 8, x: 2 }),
+});
+cek('generate-panel lulus verifikasi EViews', panel.status === 200 && panel.body?.verifikasi?.lulus === true, panel.body?.verifikasi);
+cek('generate-panel punya CSV + XLSX', typeof panel.body?.csv === 'string' && typeof panel.body?.xlsx === 'string');
+
 console.log(`\n${gagal === 0 ? 'SEMUA UJI API GENERATOR LULUS ✅' : `ADA ${gagal} UJI GAGAL ❌`}`);
 process.exit(gagal === 0 ? 0 : 1);

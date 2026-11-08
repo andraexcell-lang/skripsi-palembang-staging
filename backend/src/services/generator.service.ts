@@ -9,6 +9,7 @@
  */
 import { analisisSPSS } from './olahdata.service';
 import { analisisSmartPLS } from './smartpls.service';
+import { analisisEViews } from './eviews.service';
 
 export interface OpsiGenerate {
   n?: number;
@@ -196,6 +197,101 @@ export function generateKuisioner(opsi: OpsiGenerate = {}): HasilGenerate {
     catatan = [...s.catatan.map((x) => `SPSS: ${x}`), ...p.catatan.map((x) => `SmartPLS: ${x}`)];
   }
   throw new Error(`Gagal menemukan dataset yang lulus setelah ${upaya} percobaan. Catatan terakhir: ${catatan.slice(0, 5).join(' | ')}`);
+}
+
+/* ==================== Generator data panel (EViews) ==================== */
+export interface OpsiPanelGenerate {
+  entitas?: number;
+  periode?: number;
+  x?: number;
+  seed?: number;
+}
+
+export interface HasilPanelGenerate {
+  csv: string;
+  header: string[];
+  rows: (string | number)[][];
+  n: number;
+  entitas: number;
+  periode: number;
+  verifikasi: { lulus: boolean; upaya: number; seed: number; model?: string; catatan: string[] };
+}
+
+interface IntiPanel { header: string[]; rows: (string | number)[][]; }
+
+/** Bangkitkan satu kandidat data panel (entitas × periode) stasioner & berkorelasi. */
+function buatKandidatPanel(e: number, t: number, kx: number, seed: number): IntiPanel {
+  const rnd = mulberry32(seed);
+  const normal = () => {
+    const u = Math.max(rnd(), 1e-9), v = Math.max(rnd(), 1e-9);
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  };
+  const xNama = Array.from({ length: kx }, (_, j) => `X${j + 1}`);
+  const header = ['id', 'tahun', ...xNama, 'Y'];
+  const rows: (string | number)[][] = [];
+  const tahunAwal = 2015;
+  for (let i = 0; i < e; i++) {
+    const id = `E${String(i + 1).padStart(2, '0')}`;
+    const mu = xNama.map((_, j) => 50 - 8 * j + 6 * normal()); // level per entitas
+    const alpha = 4 * normal();                                // efek individu (Fixed/Random)
+    let prev = mu.map((m) => m + 1.2 * normal());
+    for (let p = 0; p < t; p++) {
+      const x = mu.map((m, j) => m + 0.35 * (prev[j] - m) + (1.4 - 0.15 * j) * normal());
+      const y = alpha + x.reduce((s, xv, j) => s + (0.55 - 0.05 * j) * xv, 0) + 2.2 * normal();
+      rows.push([id, tahunAwal + p, ...x.map((v) => +v.toFixed(3)), +y.toFixed(3)]);
+      prev = x;
+    }
+  }
+  return { header, rows };
+}
+
+function periksaPanel(h: any): { ok: boolean; catatan: string[] } {
+  const c: string[] = [];
+  const a = h.angka;
+  if (!a.chow.sig) c.push(`Chow p=${a.chow.p} (efek individu tidak terdeteksi)`);
+  if (String(a.model).startsWith('Pooled')) c.push('model terpilih Pooled');
+  if (!(a.pooled.sigF < 0.05)) c.push(`F pooled sig=${a.pooled.sigF}`);
+  if (!(a.normalitas.sig > 0.05)) c.push(`normalitas sig=${a.normalitas.sig}`);
+  const vifTinggi = Object.entries(a.vif as Record<string, number>).filter(([, v]) => !(v > 0 && v < 10));
+  if (vifTinggi.length) c.push(`VIF tidak wajar: ${vifTinggi.map(([k]) => k).join(', ')}`);
+  const nonStasioner = Object.entries(a.unitRoot as Record<string, any>).filter(([, v]) => !v || !v.stasioner).map(([k]) => k);
+  if (nonStasioner.length) c.push(`tidak stasioner: ${nonStasioner.join(', ')}`);
+  const koef = String(a.model).startsWith('Fixed') ? a.fixed.koef
+    : String(a.model).startsWith('Random') ? a.random.koef : a.pooled.koef;
+  for (const nm of h.prediktor as string[]) {
+    const kk = koef[nm];
+    if (!kk || !(kk.B > 0) || !(kk.t > 1.96) || !(kk.sig < 0.05)) c.push(`${nm} tidak signifikan positif (B=${kk?.B}, t=${kk?.t})`);
+  }
+  return { ok: c.length === 0, catatan: c };
+}
+
+/** Bangkitkan data panel yang diverifikasi lulus uji EViews (Chow/Hausman/LM/ADF). */
+export function generatePanelEviews(opsi: OpsiPanelGenerate = {}): HasilPanelGenerate {
+  const e = Math.max(3, Math.min(60, Math.round(opsi.entitas ?? 12)));
+  const t = Math.max(6, Math.min(24, Math.round(opsi.periode ?? 8)));
+  const kx = Math.max(1, Math.min(5, Math.round(opsi.x ?? 2)));
+  const seedAwal = opsi.seed ?? 20261120;
+
+  let catatan: string[] = [];
+  let upaya = 0;
+  for (let s = 0; s < 300; s++) {
+    upaya = s + 1;
+    const seed = seedAwal + s;
+    const kandidat = buatKandidatPanel(e, t, kx, seed);
+    const csv = [kandidat.header.join(','), ...kandidat.rows.map((r) => r.join(','))].join('\n');
+    let hasil: any;
+    try { hasil = analisisEViews(csv, { entity: 'id', time: 'tahun', y: 'Y' }); }
+    catch (err: any) { catatan = [err.message]; continue; }
+    const periksa = periksaPanel(hasil);
+    if (periksa.ok) {
+      return {
+        csv, header: kandidat.header, rows: kandidat.rows, n: hasil.n, entitas: e, periode: t,
+        verifikasi: { lulus: true, upaya, seed, model: hasil.angka.model, catatan: [] },
+      };
+    }
+    catatan = periksa.catatan;
+  }
+  throw new Error(`Gagal menemukan data panel yang lulus setelah ${upaya} percobaan. Catatan: ${catatan.slice(0, 5).join(' | ')}`);
 }
 
 export interface OpsiForm {

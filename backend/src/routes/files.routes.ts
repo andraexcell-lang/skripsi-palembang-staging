@@ -10,7 +10,7 @@ import { generateContent } from '../services/ai.service';
 import { analisisSPSS } from '../services/olahdata.service';
 import { analisisSmartPLS } from '../services/smartpls.service';
 import { analisisEViews } from '../services/eviews.service';
-import { generateKuisioner, skripAppsScript } from '../services/generator.service';
+import { generateKuisioner, generatePanelEviews, skripAppsScript } from '../services/generator.service';
 import { crossrefTop } from './projects.routes';
 import { buatDocxOlah, buatXlsxOlah, slugUnduhan } from '../utils/olahunduh';
 
@@ -726,6 +726,22 @@ router.post('/google-form-script', ...requireAdmin, async (req: AuthRequest, res
     res.json({
       ok: true, n: hasil.n, verifikasi: hasil.verifikasi, script, csv: hasil.csv,
       xlsx: xlsxDariTabel(hasil.header, hasil.rows).toString('base64'),
+    });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Data panel EViews siap-olah (CSV + XLSX) yang dijamin lulus uji panel.
+router.post('/generate-panel', ...requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const num = (v: any, d: number) => (Number.isFinite(Number(v)) ? Number(v) : d);
+    const hasil = generatePanelEviews({
+      entitas: Math.round(num(req.body?.entitas, 12)),
+      periode: Math.round(num(req.body?.periode, 8)),
+      x: Math.round(num(req.body?.x, 2)),
+    });
+    res.json({
+      ok: true, n: hasil.n, entitas: hasil.entitas, periode: hasil.periode, verifikasi: hasil.verifikasi,
+      csv: hasil.csv, xlsx: xlsxDariTabel(hasil.header, hasil.rows).toString('base64'),
     });
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
