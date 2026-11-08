@@ -1,6 +1,7 @@
 "use client";
 
 import { aiGenerate, apiGet, apiPost, apiDelete, apiDownloadOlah, isInsufficientCredits } from "@/lib/api";
+import { siarkanJob, langgananJob } from "@/lib/notifjob";
 import CreditBadge from "@/components/CreditBadge";
 
 import { useEffect, useRef, useState } from "react";
@@ -195,11 +196,26 @@ export default function OlahDataPage() {
   // Hentikan polling saat halaman ditinggalkan (tugas tetap jalan di server).
   useEffect(() => () => { if (pollRef.current !== null) window.clearInterval(pollRef.current); }, []);
 
+  // Notifikasi lintas-tab: tugas olah data untuk proyek terpilih yang berakhir di
+  // tab lain → tarik hasilnya ke tab ini. `dariTabLain` mencegah siaran ulang
+  // (menghindari pantulan pesan bolak-balik antar-tab).
+  useEffect(() => {
+    if (!proyekId) return;
+    const lepas = langgananJob((p) => {
+      if (p.proyekId && p.proyekId !== proyekId) return;
+      if (p.status === "selesai" && p.id) void cekJobAntrean(p.id, true);
+      else if (p.status === "gagal") setHasil("Error: tugas di tab lain gagal diproses.");
+      else setHasil("Tugas di tab lain dibatalkan. Kredit yang terpakai dikembalikan.");
+    });
+    return lepas;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proyekId]);
+
   function stopPoll() {
     if (pollRef.current !== null) { window.clearInterval(pollRef.current); pollRef.current = null; }
   }
 
-  async function cekJobAntrean(jobId: string) {
+  async function cekJobAntrean(jobId: string, dariTabLain = false) {
     try {
       const r = await apiGet(`/api/projects/${proyekId}/jobs/${jobId}`);
       const j = r.job;
@@ -207,6 +223,8 @@ export default function OlahDataPage() {
       const akhir = !j || j.status === "selesai" || j.status === "gagal" || j.status === "dibatal";
       if (!akhir) return;
       stopPoll();
+      // Beri tahu tab lain di peramban yang sama bahwa tugas ini berakhir.
+      if (j && !dariTabLain) siarkanJob({ id: jobId, proyekId: proyekId || j.proyekId, tipe: j.tipe, status: j.status });
       if (j?.status === "selesai") {
         const h = j.hasil;
         if (h) {

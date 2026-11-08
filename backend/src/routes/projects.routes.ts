@@ -10,7 +10,8 @@ import { analisisSPSS, parseTabelPenuh } from '../services/olahdata.service';
 import { analisisSmartPLS } from '../services/smartpls.service';
 import { analisisEViews } from '../services/eviews.service';
 import { analisisSPSSLanjutan } from '../services/spsslanjutan.service';
-import { antreJob, ambilJob, batalkanJob, daftarJob, statistikJob, KonteksJob } from '../services/jobqueue.service';
+import { antreJob, ambilJob, ambilJobAsync, batalkanJob, daftarJobAsync, statistikJob, KonteksJob } from '../services/jobqueue.service';
+import { tandaiBatalRedis } from '../services/jobstore.service';
 import { buatDocxOlah, buatXlsxOlah, slugUnduhan } from '../utils/olahunduh';
 
 const router = Router();
@@ -1289,9 +1290,12 @@ router.post('/:id/generate-bab', requireAuthOrKey, async (req: AuthRequest, res)
     // GUARDRAIL: Bab IV tanpa data → tolak SEBELUM potong kredit.
     const gx = galatSebelumGenerate(id, p, bab, await izinPaksa(req));
     if (gx) return res.status(422).json(gx);
-    const cost = biayaBab(p, bab);
+    const costDiminta = biayaBab(p, bab);
+    // `cost` = biaya riil yang dipotong (0 untuk admin) → refund tidak melebihkan.
+    let cost = 0;
     try {
-      await consumeCredits(req.userId!, 'bab', `proyek:${id}:${bab}`, cost);
+      const bayar = await consumeCredits(req.userId!, 'bab', `proyek:${id}:${bab}`, costDiminta);
+      cost = bayar.cost;
     } catch (e: any) {
       if (e.code === 'INSUFFICIENT_CREDITS') return res.status(402).json({ error: e.message, remaining: e.remaining });
       throw e;
@@ -1333,7 +1337,9 @@ router.post('/:id/generate-bab-stream', requireAuthOrKey, async (req: AuthReques
     };
     // Tulis-ulang (Generate Ulang Bab, ?ulang=1) = 1 kredit — paritas referensi
     // (keputusan owner #2). Kecuali bab yang memang gratis (Lampiran) tetap 0.
-    const cost = req.query.ulang === '1' ? (biayaBab(p, bab) === 0 ? 0 : 1) : biayaBab(p, bab);
+    const costDiminta = req.query.ulang === '1' ? (biayaBab(p, bab) === 0 ? 0 : 1) : biayaBab(p, bab);
+    // `cost` = biaya riil yang dipotong (0 untuk admin) → refund & pelaporan konsisten.
+    let cost = 0;
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -1348,8 +1354,9 @@ router.post('/:id/generate-bab-stream', requireAuthOrKey, async (req: AuthReques
     const gx = galatSebelumGenerate(id, p, bab, await izinPaksa(req));
     if (gx) { send('error', gx); return res.end(); }
     try {
-      const r = await consumeCredits(req.userId!, 'bab', `proyek:${id}:${bab}`, cost);
-      send('cost', { cost: r.cost });
+      const r = await consumeCredits(req.userId!, 'bab', `proyek:${id}:${bab}`, costDiminta);
+      cost = r.cost;
+      send('cost', { cost });
     } catch (e: any) {
       if (e.code === 'INSUFFICIENT_CREDITS') { send('error', { error: e.message }); return res.end(); }
       throw e;
@@ -1419,12 +1426,16 @@ router.post('/:id/jobs/bab', requireAuthOrKey, async (req: AuthRequest, res) => 
 
     // Dedup: satu tugas aktif per proyek+bab.
     const tipe = `bab:${bab}`;
-    const sudah = daftarJob({ proyekId: id, userId: req.userId!, aktif: true, tipe });
+    const sudah = await daftarJobAsync({ proyekId: id, userId: req.userId!, aktif: true, tipe });
     if (sudah.length) return res.status(202).json({ ok: true, job: sudah[0], duplikat: true });
 
-    const cost = rewrite ? (biayaBab(p, bab) === 0 ? 0 : 1) : biayaBab(p, bab);
+    const costDiminta = rewrite ? (biayaBab(p, bab) === 0 ? 0 : 1) : biayaBab(p, bab);
+    // `cost` = biaya yang BENAR-BENAR dipotong (0 untuk admin / fitur gratis).
+    // Refund memakai nilai ini agar tidak mengembalikan kredit yang tak pernah dibayar.
+    let cost = 0;
     try {
-      await consumeCredits(req.userId!, 'bab', `proyek:${id}:${bab}`, cost);
+      const bayar = await consumeCredits(req.userId!, 'bab', `proyek:${id}:${bab}`, costDiminta);
+      cost = bayar.cost;
     } catch (e: any) {
       if (e.code === 'INSUFFICIENT_CREDITS') return res.status(402).json({ error: e.message, remaining: e.remaining });
       throw e;
@@ -1471,11 +1482,14 @@ router.post('/:id/jobs/bab', requireAuthOrKey, async (req: AuthRequest, res) => 
 
     const info = antreJob({
       tipe, proyekId: id, userId: req.userId!, label: `Menunggu: ${bab.toUpperCase()}`,
-      // Refund dipusatkan di sini (dipanggil saat tugas gagal ATAU dibatalkan).
-      onGagal: cost > 0 ? async () => { await addCredits(req.userId!, cost, `refund:${id}:${bab}-job-gagal`); } : undefined,
+      // Refund deklaratif: dipanggil sekali saat gagal/dibatalkan/terhenti restart.
+      refund: cost > 0 ? { userId: req.userId!, jumlah: cost, ref: `refund:${id}:${bab}-job-gagal` } : undefined,
     }, tugas);
     res.status(202).json({ ok: true, job: info });
-  } catch (e: any) { res.status(500).json({ error: e.message }); }
+  } catch (e: any) {
+    if (e.code === 'KUOTA_ANTREAN') return res.status(429).json({ error: e.message, code: e.code, maks: e.maks });
+    res.status(500).json({ error: e.message });
+  }
 });
 
 // Daftar tugas (untuk re-attach setelah reload). `?aktif=1` → hanya yang berjalan.
@@ -1484,7 +1498,7 @@ router.get('/:id/jobs', requireAuthOrKey, async (req: AuthRequest, res) => {
     const id = String(req.params.id);
     const { data: p, error } = await db().from('projects').select('id').eq('id', id).eq('user_id', req.userId!).single();
     if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
-    const items = daftarJob({ proyekId: id, userId: req.userId!, aktif: req.query.aktif === '1' });
+    const items = await daftarJobAsync({ proyekId: id, userId: req.userId!, aktif: req.query.aktif === '1' });
     res.json({ ok: true, items, statistik: statistikJob() });
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
@@ -1493,7 +1507,7 @@ router.get('/:id/jobs', requireAuthOrKey, async (req: AuthRequest, res) => {
 router.get('/:id/jobs/:jobId', requireAuthOrKey, async (req: AuthRequest, res) => {
   try {
     const id = String(req.params.id);
-    const j = ambilJob(String(req.params.jobId));
+    const j = await ambilJobAsync(String(req.params.jobId));
     if (!j || j.proyekId !== id || j.userId !== req.userId!) return res.status(404).json({ error: 'Tugas tidak ditemukan' });
     res.json({ ok: true, job: j });
   } catch (e: any) { res.status(500).json({ error: e.message }); }
@@ -2115,10 +2129,17 @@ router.delete('/:id/olah-data', requireAuthOrKey, async (req: AuthRequest, res) 
 router.delete('/:id/jobs/:jobId', requireAuthOrKey, async (req: AuthRequest, res) => {
   try {
     const id = String(req.params.id);
-    const j = ambilJob(String(req.params.jobId));
+    const j = await ambilJobAsync(String(req.params.jobId));
     if (!j || j.proyekId !== id || j.userId !== req.userId!) return res.status(404).json({ error: 'Tugas tidak ditemukan' });
-    const info = batalkanJob(j.id);
-    res.json({ ok: true, job: info });
+    // Tugas milik instance ini → batalkan lokal (runner memakai ctx.dibatal()).
+    // Tugas dari instance lain → kirim sinyal batal lewat Redis; runner pemilik menuntaskan.
+    const lokal = ambilJob(j.id);
+    if (lokal) return res.json({ ok: true, job: batalkanJob(j.id) });
+    await tandaiBatalRedis(j.id);
+    const job = j.status === 'menunggu'
+      ? { ...j, status: 'dibatal' as const, label: 'Dibatalkan' }
+      : { ...j, label: 'Membatalkan...' };
+    res.json({ ok: true, job });
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
@@ -2126,7 +2147,7 @@ router.delete('/:id/jobs/:jobId', requireAuthOrKey, async (req: AuthRequest, res
 router.get('/:id/jobs/:jobId/unduh', requireAuthOrKey, async (req: AuthRequest, res) => {
   try {
     const id = String(req.params.id);
-    const j = ambilJob(String(req.params.jobId));
+    const j = await ambilJobAsync(String(req.params.jobId));
     if (!j || j.proyekId !== id || j.userId !== req.userId!) return res.status(404).json({ error: 'Tugas tidak ditemukan' });
     const h = j.hasil;
     if (!h || !h.base64) return res.status(409).json({ error: 'Hasil belum siap diunduh.' });
@@ -2161,7 +2182,7 @@ router.post('/:id/jobs/olah', requireAuthOrKey, (req: AuthRequest, res, next) =>
     else if (req.body?.opsi) { try { opsi = JSON.parse(String(req.body.opsi)); } catch { /* abaikan */ } }
 
     const tipe = `olah:${alat}`;
-    const sudah = daftarJob({ proyekId: id, userId: req.userId!, aktif: true, tipe });
+    const sudah = await daftarJobAsync({ proyekId: id, userId: req.userId!, aktif: true, tipe });
     if (sudah.length) return res.status(202).json({ ok: true, job: sudah[0], duplikat: true });
 
     const fitur = alat === 'smartpls' ? 'smartpls' : alat === 'eviews' ? 'eviews' : 'spss';
@@ -2190,10 +2211,13 @@ router.post('/:id/jobs/olah', requireAuthOrKey, (req: AuthRequest, res, next) =>
 
     const info = antreJob({
       tipe, proyekId: id, userId: req.userId!, label: `Menunggu: olah data ${alat}`,
-      onGagal: biaya > 0 ? async () => { await addCredits(req.userId!, biaya, `refund:${id}:${tipe}`); } : undefined,
+      refund: biaya > 0 ? { userId: req.userId!, jumlah: biaya, ref: `refund:${id}:${tipe}` } : undefined,
     }, tugas);
     res.status(202).json({ ok: true, job: info });
-  } catch (e: any) { res.status(500).json({ error: e.message }); }
+  } catch (e: any) {
+    if (e.code === 'KUOTA_ANTREAN') return res.status(429).json({ error: e.message, code: e.code, maks: e.maks });
+    res.status(500).json({ error: e.message });
+  }
 });
 
 // Antre pembuatan PPTX dari materi proyek di latar belakang. Hasil biner dikirim
@@ -2207,7 +2231,7 @@ router.post('/:id/jobs/ppt', requireAuthOrKey, async (req: AuthRequest, res) => 
     if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
 
     const tipe = 'ppt';
-    const sudah = daftarJob({ proyekId: id, userId: req.userId!, aktif: true, tipe });
+    const sudah = await daftarJobAsync({ proyekId: id, userId: req.userId!, aktif: true, tipe });
     if (sudah.length) return res.status(202).json({ ok: true, job: sudah[0], duplikat: true });
 
     let biaya = 0;
@@ -2254,10 +2278,13 @@ router.post('/:id/jobs/ppt', requireAuthOrKey, async (req: AuthRequest, res) => 
 
     const info = antreJob({
       tipe, proyekId: id, userId: req.userId!, label: 'Menunggu: PPT',
-      onGagal: biaya > 0 ? async () => { await addCredits(req.userId!, biaya, `refund:${id}:ppt`); } : undefined,
+      refund: biaya > 0 ? { userId: req.userId!, jumlah: biaya, ref: `refund:${id}:ppt` } : undefined,
     }, tugas);
     res.status(202).json({ ok: true, job: info });
-  } catch (e: any) { res.status(500).json({ error: e.message }); }
+  } catch (e: any) {
+    if (e.code === 'KUOTA_ANTREAN') return res.status(429).json({ error: e.message, code: e.code, maks: e.maks });
+    res.status(500).json({ error: e.message });
+  }
 });
 
 /* ===== Guardrail Bab IV — status & data tempelan ===== */

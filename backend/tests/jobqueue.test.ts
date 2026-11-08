@@ -3,6 +3,7 @@
  * Jalankan: `npm test` di folder backend.
  */
 import { antreJob, ambilJob, batalkanJob, daftarJob, statistikJob } from '../src/services/jobqueue.service';
+import { muatSemuaRekaman } from '../src/services/jobstore.service';
 
 let gagal = 0;
 const cek = (nama: string, syarat: boolean, nilai?: unknown) => {
@@ -32,6 +33,13 @@ async function jalankan() {
   const j3 = antreJob({ tipe: 'lain', proyekId: 'p2', userId: 'u2' }, async () => ({ ok: true }));
 
   await tunggu(400);
+
+  // j2 selalu gagal + retry otomatis (default JOB_RETRY=1) → tunggu sampai terminal.
+  for (let i = 0; i < 500; i++) {
+    const s = ambilJob(j2.id)!.status;
+    if (s === 'gagal' || s === 'selesai' || s === 'dibatal') break;
+    await tunggu(20);
+  }
 
   const a1 = ambilJob(j1.id)!;
   cek('sukses: status selesai', a1.status === 'selesai', a1.status);
@@ -130,6 +138,53 @@ async function jalankan() {
   cek('daftar: tidak membawa hasil besar', adaHasil === false);
   const st2 = statistikJob();
   cek('statistik: hitung dibatal ≥ 1', st2.dibatal >= 1, st2.dibatal);
+
+  // 12) Retry otomatis: gagal 2× lalu sukses pada percobaan ke-3.
+  let cobaRetry = 0;
+  const jRetry = antreJob({ tipe: 'retry', proyekId: 'p5', userId: 'u5', retry: 2 }, async () => {
+    cobaRetry++;
+    if (cobaRetry < 3) throw new Error('coba ke-' + cobaRetry);
+    return { cobaRetry };
+  });
+  let stRetry = ambilJob(jRetry.id)!.status;
+  for (let i = 0; i < 500 && stRetry !== 'selesai' && stRetry !== 'gagal'; i++) { await tunggu(20); stRetry = ambilJob(jRetry.id)!.status; }
+  const aRetry = ambilJob(jRetry.id)!;
+  cek('retry: akhirnya selesai', aRetry.status === 'selesai', aRetry.status);
+  cek('retry: dicoba 3×', cobaRetry === 3 && aRetry.percobaan === 3, { cobaRetry, percobaan: aRetry.percobaan });
+  cek('retry: hasil tersimpan', aRetry.hasil?.cobaRetry === 3, aRetry.hasil);
+
+  // 13) Retry habis → gagal final + onGagal dipanggil SEKALI.
+  let cbRetry = 0;
+  const jGagalRetry = antreJob({ tipe: 'retry-gagal', proyekId: 'p5', userId: 'u5', retry: 1, onGagal: () => { cbRetry++; } }, async () => {
+    throw new Error('selalu gagal');
+  });
+  let stGagalRetry = ambilJob(jGagalRetry.id)!.status;
+  for (let i = 0; i < 600 && stGagalRetry !== 'gagal' && stGagalRetry !== 'selesai'; i++) { await tunggu(20); stGagalRetry = ambilJob(jGagalRetry.id)!.status; }
+  await tunggu(50);
+  cek('retry habis: status gagal', stGagalRetry === 'gagal', stGagalRetry);
+  cek('retry habis: onGagal sekali', cbRetry === 1, cbRetry);
+  cek('retry habis: percobaan = 2', ambilJob(jGagalRetry.id)!.percobaan === 2, ambilJob(jGagalRetry.id)!.percobaan);
+
+  // 14) Kuota antrean per user: tugas aktif ke-(maks+1) ditolak.
+  const kuota = statistikJob().kuotaPerUser;
+  cek('kuota: default > 0', kuota > 0, kuota);
+  const blockerKuota = Array.from({ length: kuota }, () => antreJob({ tipe: 'kuota', proyekId: 'p6', userId: 'uq', retry: 0 }, async (ctx) => {
+    while (!ctx.dibatal()) await tunggu(30);
+    return true;
+  }));
+  let errKuota: any = null;
+  try {
+    antreJob({ tipe: 'kuota', proyekId: 'p6', userId: 'uq', retry: 0 }, async () => true);
+  } catch (e: any) { errKuota = e; }
+  cek('kuota: tugas berlebih ditolak KUOTA_ANTREAN', errKuota?.code === 'KUOTA_ANTREAN', errKuota?.code);
+  for (const b of blockerKuota) batalkanJob(b.id);
+  // User lain tidak terpengaruh kuota user 'uq'.
+  const jLain = antreJob({ tipe: 'kuota', proyekId: 'p6', userId: 'u6', retry: 0 }, async () => true);
+  cek('kuota: user lain tetap boleh', !!jLain.id);
+
+  // 15) Tanpa REDIS_URL, penyimpanan persisten adalah no-op (bukan error).
+  const rekaman = await muatSemuaRekaman();
+  cek('store: tanpa Redis = tanpa rekaman', Array.isArray(rekaman) && rekaman.length === 0, rekaman.length);
 
   // Tunggu blocker selesai sebelum uji berakhir.
   for (let i = 0; i < 200; i++) {

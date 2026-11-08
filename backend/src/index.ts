@@ -13,6 +13,7 @@ import docsRoutes from './routes/docs.routes';
 import adminRoutes from './routes/admin.routes';
 import flagsRoutes from './routes/flags.routes';
 import { muatPengaturanModel } from './services/ai.service';
+import { siapkanAntrean } from './services/jobqueue.service';
 
 dotenv.config();
 
@@ -59,6 +60,8 @@ app.use((err: any, req: any, res: any, next: any) => {
 
 app.listen(port, () => {
   console.log(`Server is running on port ${port}`);
+  // Pulihkan status tugas dari Redis (bila REDIS_URL diisi); tanpa Redis = no-op.
+  void siapkanAntrean();
   // Muat daftar model dari Dashboard Admin (app_settings 'ai_models'); gagal = pakai default
   void muatPengaturanModel();
   // Sinkron berkala dengan DB: perubahan daftar model di Dashboard Admin

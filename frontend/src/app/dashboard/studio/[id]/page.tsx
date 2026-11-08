@@ -2,6 +2,7 @@
 import { use, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { apiGet, apiPost, apiPatch, apiPostStream, apiUpload, apiDelete, apiDownloadPptx, apiDownloadJob, isInsufficientCredits } from '@/lib/api';
+import { siarkanJob, langgananJob } from '@/lib/notifjob';
 
 const BABS = [
   { id: 'bab1', label: 'Bab I Pendahuluan', gen: 'Bab I: Pendahuluan' },
@@ -244,6 +245,9 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   const [job, setJob] = useState<any>(null);
   const [modeAntrean, setModeAntrean] = useState(false);
   const pollRef = useRef<number | null>(null);
+  // Salinan id tugas terbaru untuk dipakai di dalam listener lintas-tab.
+  const jobRef = useRef<any>(null);
+  useEffect(() => { jobRef.current = job; }, [job]);
 
   const ROMAWI_HURUF = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
@@ -719,6 +723,21 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
+  // Notifikasi lintas-tab: bila tugas untuk proyek ini berakhir di tab lain,
+  // segarkan naskah + hentikan polling lokal bila menunjuk tugas yang sama.
+  useEffect(() => {
+    const lepas = langgananJob((p) => {
+      if (p.proyekId && p.proyekId !== id) return;
+      if (jobRef.current?.id === p.id) stopPoll();
+      void load();
+      if (p.status === 'selesai') setPesan('Tugas di tab lain selesai — naskah diperbarui.');
+      else if (p.status === 'gagal') setErr('Tugas di tab lain gagal diproses.');
+      else setPesan('Tugas di tab lain dibatalkan.');
+    });
+    return lepas;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
   async function generate(force = false, instruksi?: string, ekstra?: Record<string, unknown>, babAwal?: string) {
     const bab = babAwal || active;
     if (bab === 'pustaka') return;
@@ -788,6 +807,8 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
       const akhir = !j || j.status === 'selesai' || j.status === 'gagal' || j.status === 'dibatal';
       if (!akhir) return;
       stopPoll();
+      // Beri tahu tab lain di peramban yang sama bahwa tugas ini berakhir.
+      if (j) siarkanJob({ id: jobId, proyekId: id, tipe: j.tipe, status: j.status });
       if (j?.status === 'selesai') {
         const tipe = String(j.tipe || '');
         // PPT: hasil biner disimpan di server — unduh otomatis begitu selesai.
