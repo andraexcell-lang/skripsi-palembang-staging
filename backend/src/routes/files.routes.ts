@@ -6,6 +6,7 @@ import { requireAuthOrKey } from '../middleware/apiKey';
 import { consumeCredits, addCredits, FEATURE_COSTS } from '../services/credits.service';
 import { generateContent } from '../services/ai.service';
 import { analisisSPSS } from '../services/olahdata.service';
+import { analisisSmartPLS } from '../services/smartpls.service';
 import { crossrefTop } from './projects.routes';
 
 const router = Router();
@@ -544,6 +545,40 @@ router.post('/spss', requireAuth, upload.single('file'), async (req: AuthRequest
     } catch { /* narasi opsional — angka tetap dari mesin deterministik */ }
 
     res.json({ deskriptif, n: hasil.n, variabel: hasil.variabel, interpretasi, lengkap: { angka: hasil.angka, markdown: hasil.markdown, ringkas: hasil.ringkas } });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Olah Data SmartPLS — PLS-SEM deterministik (paritas §12): outer/inner model,
+// bootstrapping seed tetap. Angka dihitung mesin, bukan AI.
+router.post('/smartpls', requireAuth, upload.single('file'), async (req: AuthRequest, res) => {
+  try {
+    let csv = (req.body?.csv || '') as string;
+    if (req.file) {
+      const name = (req.file.originalname || '').toLowerCase();
+      if (name.endsWith('.csv')) {
+        csv = req.file.buffer.toString('utf8');
+      } else {
+        const wb = XLSX.read(req.file.buffer, { type: 'buffer' });
+        csv = wb.SheetNames.map((n) => XLSX.utils.sheet_to_csv(wb.Sheets[n])).join('\n').slice(0, 40000);
+      }
+    }
+    if (!csv.trim()) return res.status(400).json({ error: 'Kirim csv (teks) atau upload xlsx/csv' });
+
+    let hasil;
+    try {
+      hasil = analisisSmartPLS(csv, req.body?.mapping ? JSON.parse(String(req.body.mapping)) : undefined);
+    } catch (e: any) {
+      return res.status(400).json({ error: e.message });
+    }
+
+    try {
+      await consumeCredits(req.userId!, 'smartpls', 'olahdata:smartpls');
+    } catch (e: any) {
+      if (e.code === 'INSUFFICIENT_CREDITS') return res.status(402).json({ error: e.message, remaining: e.remaining });
+      throw e;
+    }
+
+    res.json({ ok: true, n: hasil.n, variabel: hasil.variabel, lengkap: { angka: hasil.angka, markdown: hasil.markdown, ringkas: hasil.ringkas } });
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 

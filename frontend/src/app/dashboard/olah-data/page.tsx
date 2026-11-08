@@ -35,8 +35,8 @@ const TOOLS = [
     judul: "Olah Data SmartPLS",
     tag: "KUANTITATIF",
     harga: "5 kredit",
-    desc: "Uji PLS-SEM lengkap: outer/inner model, loading, AVE, CR, VIF, R², bootstrapping + interpretasi.",
-    contoh: "Contoh model:\nX1 → Y: 0.42 (t=5.1)\nX2 → Y: 0.31 (t=3.8)\nLoading X1: 0.84, X2: 0.79, Y: 0.88\nAVE: X1 0.71, X2 0.63",
+    desc: "Uji PLS-SEM lengkap: outer/inner model, loading, AVE, CR, HTMT, VIF, R2, Q2, bootstrapping deterministik + interpretasi.",
+    contoh: "Contoh data CSV (kolom indikator per konstruk):\nNo, X1.1, X1.2, X2.1, X2.2, M1, M2, Y1, Y2\n1, 4, 5, 3, 4, 4, 4, 5, 4\n2, 3, 4, 4, 3, 3, 4, 4, 3",
     hasil: "Output Bab IV:",
     icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>,
   },
@@ -152,7 +152,8 @@ export default function OlahDataPage() {
     setTerapkanLoading(true);
     setTerapkanMsg(null);
     try {
-      const r = await apiPost(`/api/projects/${proyekId}/olah-data/spss/terapkan`, { hasil: lengkap });
+      const alat = selectedTool === "smartpls" ? "smartpls" : "spss";
+      const r = await apiPost(`/api/projects/${proyekId}/olah-data/${alat}/terapkan`, { hasil: lengkap });
       setTerapkanMsg({ ok: true, text: `Tersimpan. Bab IV proyek terpilih kini memakai hasil ini.${r.ringkas ? ` (${r.ringkas})` : ''}` });
     } catch (e: any) {
       setTerapkanMsg({ ok: false, text: e.message });
@@ -160,7 +161,8 @@ export default function OlahDataPage() {
     setTerapkanLoading(false);
   };
 
-  const isFormValid = dataInput.trim().length > 0 || (selectedTool === "spss" && !!spssFile);
+  const alatDeterministik = selectedTool === "spss" || selectedTool === "smartpls";
+  const isFormValid = dataInput.trim().length > 0 || (alatDeterministik && !!spssFile);
 
   const handleOlah = async () => {
     if (!isFormValid) return;
@@ -171,7 +173,8 @@ export default function OlahDataPage() {
     setTerapkanMsg(null);
     setNeedsTopup(false);
 
-    if (selectedTool === "spss") {
+    if (selectedTool === "spss" || selectedTool === "smartpls") {
+      const alat = selectedTool;
       const csvTeks = dataInput.trim();
       if (!spssFile && !csvTeks) {
         setHasil("Error: unggah file .xlsx/.csv atau tempel data CSV dulu.");
@@ -193,7 +196,7 @@ export default function OlahDataPage() {
         const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
         // Bila ada proyek terpilih: pakai endpoint proyek agar bisa langsung "Jadikan Data Bab IV".
         const lewatProyek = !!proyekId;
-        const url = lewatProyek ? `${API}/api/projects/${proyekId}/olah-data/spss` : `${API}/api/files/spss`;
+        const url = lewatProyek ? `${API}/api/projects/${proyekId}/olah-data/${alat}` : `${API}/api/files/${alat}`;
         let res: Response;
         if (spssFile) {
           const fd = new FormData();
@@ -209,9 +212,11 @@ export default function OlahDataPage() {
         const json = await res.json().catch(() => ({}));
         if (!res.ok) {
           if (res.status === 402) setNeedsTopup(true);
-          throw new Error(json.error || 'Gagal olah SPSS');
+          throw new Error(json.error || `Gagal olah ${alat === 'smartpls' ? 'SmartPLS' : 'SPSS'}`);
         }
-        // Normalisasi kedua bentuk respons → hasil (angka + markdown + ringkas).
+        // Normalisasi dua bentuk respons → hasil (angka + markdown + ringkas):
+        // - /files/{alat}  → { lengkap: { angka, markdown, ringkas } }
+        // - /projects/{id}/olah-data/{alat} → { ...hasil } (markdown di level atas)
         const hasilObj = json.lengkap
           ? { ...json.lengkap, n: json.n, variabel: json.variabel, interpretasi: json.interpretasi }
           : json;
@@ -226,14 +231,10 @@ export default function OlahDataPage() {
     }
 
     let prompt = "";
-    if (selectedTool === "spss") {
-      prompt = `Berperanlah sebagai dosen statistik ahli. Analisis data mentah kuantitatif berikut ini seolah-olah diproses menggunakan SPSS. Lakukan uji asumsi dasar, uji regresi, dan berikan tabel output (dalam format Markdown) beserta interpretasinya. Data: \n\n${dataInput}`;
-    } else if (selectedTool === "kualitatif") {
+    if (selectedTool === "kualitatif") {
       prompt = `Berperanlah sebagai peneliti kualitatif. Lakukan analisis tematik (coding) pada transkrip wawancara berikut. Kelompokkan menjadi beberapa tema utama dan berikan matriks tema beserta kutipan verbatimnya (format Markdown). Transkrip: \n\n${dataInput}`;
     } else if (selectedTool === "transkripsi") {
       prompt = `Berperanlah sebagai perekam transkrip profesional. Rapikan teks kasar hasil audio/video berikut menjadi transkrip rapi: pembicara (Pembicara 1, Pembicara 2, …) per giliran, hilangkan kata pengulang yang tidak bermakna, rapikan tanda baca, sisipkan [tak terdengar] bila teks tidak jelas, pertahankan penanda waktu bila ada. Format Markdown. Teks kasar:\n\n${dataInput}`;
-    } else if (selectedTool === "smartpls") {
-      prompt = `Berperanlah sebagai ahli PLS-SEM (SmartPLS). Analisis data/model berikut: (1) outer model — loading, convergent validity (AVE), discriminant validity, composite reliability, Cronbach alpha; (2) inner model — VIF, path coefficient, R², f², Q²; (3) mediasi/moderasi bila ada; (4) bootstrapping 5.000 sub-sampel (signifikan atau tidak). Sajikan tabel Markdown + interpretasi singkat tiap temuan. Data:\n\n${dataInput}`;
     } else if (selectedTool === "dokumen") {
       prompt = `Berperanlah sebagai analis dokumen. Pada dokumen berikut: (1) identifikasi tema utama; (2) simpul-simpul informasi; (3) analisis teks/wacana (sudut pandang & tujuan penulis); (4) kesimpulan dan pemanfaatan untuk penelitian. Format Markdown. Dokumen:\n\n${dataInput}`;
     } else if (selectedTool === "visual") {
@@ -309,7 +310,7 @@ export default function OlahDataPage() {
         ) : (
           <div className="space-y-6">
             <div className="flex items-center gap-3 mb-4">
-              <button onClick={() => {setSelectedTool(null); setHasil(""); setDataInput("");}} className="text-text-secondary hover:text-text-primary p-2 bg-bg-surface rounded-lg border border-border-subtle">
+              <button onClick={() => {setSelectedTool(null); setHasil(""); setDataInput(""); setLengkap(null); setSpssFile(null); setTerapkanMsg(null);}} className="text-text-secondary hover:text-text-primary p-2 bg-bg-surface rounded-lg border border-border-subtle">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
               </button>
               <h1 className="text-xl font-bold text-text-primary">
@@ -326,9 +327,9 @@ export default function OlahDataPage() {
                 placeholder={TOOLS.find((t) => t.id === selectedTool)?.contoh}
                 className="w-full bg-bg-base border border-border-strong rounded-lg p-4 text-text-primary placeholder:text-text-muted focus:border-brand-primary focus:outline-none text-sm mb-4 font-mono whitespace-pre"
               ></textarea>
-              {selectedTool === 'spss' && (
+              {alatDeterministik && (
                 <div className="mb-4">
-                  <label className="block text-xs font-bold text-text-primary mb-2">Atau upload file (xlsx/csv, maks 10 MB, 3 kredit)</label>
+                  <label className="block text-xs font-bold text-text-primary mb-2">Atau upload file (xlsx/csv, maks 10 MB, {selectedTool === 'smartpls' ? '5' : '3'} kredit)</label>
                   <input type="file" accept=".xlsx,.xls,.csv" onChange={(e) => setSpssFile(e.target.files?.[0] || null)} className="text-xs text-text-secondary" />
                 </div>
               )}
@@ -362,7 +363,7 @@ export default function OlahDataPage() {
             {hasil && (
               <div className="border border-brand-primary/20 bg-bg-surface-hover rounded-xl p-6 text-sm text-text-primary shadow-sm">
                  <h3 className="font-bold text-lg mb-4 text-brand-primary border-b border-border-subtle pb-2">{TOOLS.find((t) => t.id === selectedTool)?.hasil || 'Hasil Analisis:'}</h3>
-                 {selectedTool === 'spss' && lengkap?.markdown ? (
+                 {alatDeterministik && lengkap?.markdown ? (
                    <>
                      {lengkap.ringkas && (
                        <div className="mb-4 rounded-lg border border-border-subtle bg-bg-surface p-3 text-xs text-text-secondary">{lengkap.ringkas}</div>

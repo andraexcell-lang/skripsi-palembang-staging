@@ -1,7 +1,7 @@
 # SPESIFIKASI — Guardrail Bab IV (gap #5) & Modul “Olah Data SPSS” minimal
 
 > **Proyek:** `Skripsi-Palembang-Staging` (`E:\Proyek Bawaan\Skripsi-Palembang-Staging`)
-> **Tanggal:** 8 November 2026 · **Status:** RANCANGAN (belum diimplementasikan)
+> **Tanggal:** 8 November 2026 · **Status:** DIIMPLEMENTASIKAN (Guardrail Bab IV sadar-metode · Olah Data SPSS & SmartPLS deterministik · uji otomatis `npm test`/`npm run test:api`)
 > **Rujukan paritas:** `E:\MANTRA CLONE\mantra-clone\docs\PIPELINE-MANTRA-RISET-LIVE.md` §5, §6, §10.5, §12
 > **Titik-pulang:** `E:\Backup Skripsi Staging\2026-11-08_2301` (kata kunci: `KEMBALIKAN KE BACKUP`)
 
@@ -200,3 +200,40 @@ Rumus ditulis memakai aljabar matriks (`X'X`, invers Gauss–Jordan); nilai p me
 - **Kredit** → selalu refund bila analisis/generate gagal.
 - **Data sensitif** (xlsx responden) → hanya disimpan di `content` proyek; jangan di-log.
 - **Regresi sesi kerja**: titik-pulang tersedia (`KEMBALIKAN KE BACKUP`).
+
+---
+
+## Bagian 5 — IMPLEMENTASI LANJUTAN (8 November 2026)
+
+### 5.1 Guardrail Bab IV **sadar-metode**
+Prinsip “no data → no Bab IV” berlaku untuk **semua** metode, tetapi framing/wording menyesuaikan metode:
+- Helper `golonganMetodeBab4(p)` memakai `varianMetode()`:
+  - `kuantitatif | rnd | eksakta` → **kuantitatif** (sumber = angka: `olahData` → `tabulasi` → `dataBab4`).
+  - `mixed | ptk` → **campuran** (butuh angka **dan** transkrip/analisis tema).
+  - sisanya (`kualitatif`, `pustaka`, `hukum_*`) → **kualitatif** (sumber = transkrip/observasi & analisis tema).
+- `dataBab4Note(p)` memakai aturan keras berbeda: kualitatif → “satu-satunya sumber temuan/kutipan/tafsir”; kuantitatif → “satu-satunya sumber angka”.
+- `galatButuhData(id, p)` mengembalikan `{ error, code:'BAB4_BUTUH_DATA', metode, aksi }` dengan **urutan aksi** menyesuaikan metode (kualitatif: `dataBab4` dulu; kuantitatif: `olahData` dulu). Dipakai di 4 titik generate + endpoint `GET /:id/bab4/kesiapan` (kini mengembalikan `metode` & `petunjuk`).
+- Frontend Studio (`studio/[id]/page.tsx`): panel & dialog Bab IV menyesuaikan metode — kualitatif menyembunyikan blok SPSS/unggah tabel dan menampilkan **1. Tempel/unggah transkrip & analisis tema**; mixed menampilkan keduanya; kuantitatif tetap SPSS/angka.
+
+### 5.2 Olah Data **SmartPLS** deterministik
+- Service baru `backend/src/services/smartpls.service.ts` (`analisisSmartPLS`) — **murni TypeScript, tanpa dependensi baru**, memakai ulang `parseTabel`/`deteksiVariabel`/`lib/statistik.ts`:
+  - Model pengukuran: PLS **Mode A** (reflective), skema bobot **faktor**, skor konstruk distandarkan, iterasi hingga konvergen.
+  - Outer: outer loadings, **AVE**, **Composite Reliability** `(Σλ)² / ((Σλ)² + Σ(1−λ²))`, **Cronbach's Alpha**; validitas diskriminan **Fornell–Larcker** & **HTMT (< 0,90)**.
+  - Inner: koefisien jalur, **bootstrapping deterministik** (500 sub-sampel, **seed tetap `20261108`** → hasil **reprodusibel**), t/p, **VIF**, **R²**, **Q² (Stone–Geisser, leave-one-out)**, **f²**.
+  - Interpretasi & markdown dirangkai deterministik dari angka (bukan `aiGenerate`).
+- Endpoint:
+  - `POST /api/projects/:id/olah-data/smartpls` (`multipart` `file` **atau** JSON `{ csv, mapping? }`, `?simpan=1` untuk langsung jadi data Bab IV; biaya `smartpls` = 5 kredit).
+  - `POST /api/projects/:id/olah-data/smartpls/terapkan` (JSON `{ hasil }`) → menulis `content.olahData` + `content.tabulasi` (memakai ulang `simpanOlahData` agar guardrail langsung kompatibel).
+  - `POST /api/files/smartpls` (kompatibilitas, balikan `lengkap: { angka, markdown, ringkas }`).
+- Frontend `/dashboard/olah-data`: cabang `smartpls` kini **deterministik** (bukan AI), mendukung unggah `.xlsx/.csv` seperti SPSS, menampilkan `lengkap.markdown` via `MdView`, unduh "Jadikan Data Bab IV" lewat `.../smartpls/terapkan`.
+
+### 5.3 Uji otomatis (masuk repo)
+- `npm test` (unit, tanpa server): `backend/tests/statistik.test.ts` + `backend/tests/smartpls.test.ts`.
+- `npm run test:api` (integrasi, butuh backend `:5000`): `backend/tests/api-olahdata.mjs`, `api-guardrail-metode.mjs`, `api-smartpls.mjs` (akun & `API_BASE` dapat dioverride via env `UJI_EMAIL`/`UJI_PASSWORD`/`API_BASE`).
+- `backend/tsconfig.json` di-`include: ["src/**/*.ts"]` agar folder `tests/` tidak ikut build produksi.
+
+### 5.4 Verifikasi sesi ini
+- `npx tsc --noEmit` backend & frontend → **EXIT 0**.
+- `npm test` → **28/28 assertion LULUS** (statistik + SmartPLS, termasuk uji determinisme: dua pemanggilan menghasilkan markdown identik).
+- `npm run test:api` → **SPSS + guardrail 3 metode + SmartPLS LULUS**.
+- UI: panel/dialog Bab IV kualitatif (Studio) & halaman Olah Data SmartPLS (unggah → jalankan → `MdView` → Jadikan Data Bab IV) terverifikasi pada proyek uji sementara, lalu dihapus.

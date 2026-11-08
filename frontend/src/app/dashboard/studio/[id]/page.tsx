@@ -1043,6 +1043,12 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   const dataBab4Ada = Boolean(proyek?.content?.dataBab4);
   // Guardrail Bab IV: generate ditahan sampai ada data (kecuali tahap proposal)
   const bab4ButuhData = active === 'bab4' && kesiapan?.butuhData === true && !kesiapan?.siap;
+  // Guardrail Bab IV: framing per metode — kualitatif pakai transkrip/analisis (dataBab4); kuantitatif pakai angka SPSS.
+  const bab4Metode: 'kualitatif' | 'campuran' | 'kuantitatif' = (kesiapan?.metode as any) || 'kuantitatif';
+  const bab4Kualitatif = bab4Metode === 'kualitatif';
+  const bab4NonAngka = bab4Metode === 'kualitatif' || bab4Metode === 'campuran';
+  const bab4JudulData = bab4NonAngka ? (bab4Kualitatif ? 'Masukkan Data Penelitian' : 'Masukkan Data Penelitian (Mixed)') : 'Masukkan Hasil Olah Data';
+  const bab4Petunjuk = (kesiapan?.petunjuk as string) || '';
   const subsLampiran = outline?.lampiran?.subs?.length ? outline.lampiran.subs : SUB_LAMPIRAN_BAWAAN;
   // Progress rail (paritas referensi): "N dari 5 Bab · NN% selesai"
   const nBabSelesai = BABS.filter((b) => b.id !== 'lampiran' && proyek?.content?.[b.id]).length;
@@ -1376,7 +1382,8 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                 <span className="text-[10px] font-bold uppercase bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 px-2 py-0.5 rounded-full">Terpasang{kesiapan?.jenis ? ` · ${kesiapan.jenis}` : ''}</span>
               )}
             </div>
-            {/* Olah Data otomatis (SPSS) — angka deterministik, bukan AI */}
+            {/* Kuantitatif/campuran: Olah Data otomatis (SPSS) — angka deterministik, bukan AI */}
+            {!bab4Kualitatif && (
             <div className="space-y-2 rounded-lg border border-brand-primary/30 bg-brand-primary/5 p-3">
               <p className="font-bold text-text-primary">Olah Data otomatis (SPSS) <span className="font-normal text-text-muted">— 3 kredit</span></p>
               <p className="text-text-secondary">Unggah data mentah (.xlsx/.csv berisi kolom X1…, X2…, Y…). Sistem menghitung deskriptif, validitas, reliabilitas, asumsi klasik, dan regresi secara deterministik, lalu langsung menjadikannya data Bab IV — tanpa dikarang AI.</p>
@@ -1386,6 +1393,13 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
               </div>
               {olahMsg && <p className={`text-[11px] ${olahMsg.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-accent-red'}`}>{olahMsg.text}</p>}
             </div>
+            )}
+            {bab4Kualitatif && (
+            <div className="space-y-1 rounded-lg border border-brand-primary/30 bg-brand-primary/5 p-3">
+              <p className="font-bold text-text-primary">Data Bab IV kualitatif (transkrip &amp; analisis tema)</p>
+              <p className="text-text-secondary">{bab4Petunjuk || 'Tempel transkrip wawancara/observasi dan catatan analisis tema sebagai data Bab IV.'}</p>
+            </div>
+            )}
 
             {tabulasiAda ? (
               <div className="space-y-2">
@@ -1402,9 +1416,9 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
               </div>
             ) : (
               <div className="space-y-2">
-                <p className="text-text-secondary">Punya tabel hasil dari SPSS/Excel, atau ingin menempel/mengunggah hasilnya? Bab IV memakai angka aslimu. Tanpa data, Bab IV tidak bisa digenerate — angka hasil penelitian tidak boleh dikarang AI.</p>
+                <p className="text-text-secondary">{bab4NonAngka ? 'Tempel/masukkan transkrip wawancara, observasi, atau hasil analisis temamu — Bab IV kualitatif dibangun dari data ini. Tanpa data, Bab IV tidak bisa digenerate.' : 'Punya tabel hasil dari SPSS/Excel, atau ingin menempel/mengunggah hasilnya? Bab IV memakai angka aslimu. Tanpa data, Bab IV tidak bisa digenerate — angka hasil penelitian tidak boleh dikarang AI.'}</p>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <button onClick={() => setDlgData(true)} className="border border-border-strong text-text-primary px-4 py-2 rounded-lg text-xs font-bold">Sumber data lain…</button>
+                  <button onClick={() => setDlgData(true)} className="border border-border-strong text-text-primary px-4 py-2 rounded-lg text-xs font-bold">{bab4JudulData}</button>
                 </div>
               </div>
             )}
@@ -1421,13 +1435,13 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                 {active === 'bab4' && (
                   <p className="max-w-xl text-xs text-text-muted">
                     {bab4ButuhData
-                      ? <>Bab IV memerlukan hasil olah data. Klik <button onClick={() => setDlgData(true)} className="font-bold text-brand-primary underline">Masukkan Hasil Olah Data</button> — angka Bab IV tidak boleh dikarang AI.</>
+                      ? <>Bab IV memerlukan {bab4NonAngka ? 'data penelitian (transkrip/analisis tema)' : 'hasil olah data'}. Klik <button onClick={() => setDlgData(true)} className="font-bold text-brand-primary underline">{bab4JudulData}</button> — Bab IV tidak boleh dikarang tanpa data.</>
                       : <>Sumber data Bab IV sudah terpasang ({kesiapan?.jenis || 'data'}). Siap digenerate.</>}
                   </p>
                 )}
                 {bab4ButuhData && (
                   <button onClick={() => setDlgData(true)} className="inline-flex items-center gap-2 rounded-lg border border-brand-primary px-5 py-2.5 text-sm font-bold text-brand-primary">
-                    Masukkan Hasil Olah Data
+                    {bab4JudulData}
                   </button>
                 )}
                 <button onClick={() => generate()} disabled={loading || bab4ButuhData} title={bab4ButuhData ? 'Bab IV butuh data dulu' : undefined} className="inline-flex items-center gap-2 rounded-lg bg-brand-primary px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">
@@ -1441,8 +1455,8 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                 {active === 'bab4' && (
                   <p className="max-w-xl text-xs text-text-muted">
                     {bab4ButuhData
-                      ? <>Bab IV memerlukan data sebelum ditulis ulang — <button onClick={() => setDlgData(true)} className="font-bold text-brand-primary underline">Masukkan Hasil Olah Data</button>.</>
-                      : <>Angka Bab IV ditulis ulang dari sumber data terpasang ({kesiapan?.jenis || 'data'}).</>}
+                      ? <>Bab IV memerlukan data sebelum ditulis ulang — <button onClick={() => setDlgData(true)} className="font-bold text-brand-primary underline">{bab4JudulData}</button>.</>
+                      : <>{bab4NonAngka ? 'Temuan Bab IV' : 'Angka Bab IV'} ditulis ulang dari sumber data terpasang ({kesiapan?.jenis || 'data'}).</>}
                   </p>
                 )}
                 <button onClick={tulisUlang} disabled={loading || bab4ButuhData} className={btnUtil}>
@@ -1646,11 +1660,13 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setDlgData(false)}>
             <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-bg-surface p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
               <div className="mb-1 flex items-center justify-between">
-                <h3 className="font-bold text-lg text-text-primary">Masukkan Hasil Olah Data</h3>
+                <h3 className="font-bold text-lg text-text-primary">{bab4JudulData}</h3>
                 <button onClick={() => setDlgData(false)} className="rounded p-1 text-text-muted hover:bg-bg-surface-hover">✕</button>
               </div>
               <p className="mb-4 text-sm text-text-secondary">
-                Bab IV memuat hasil penelitian berupa angka. Tanpa data, Bab IV <b>tidak boleh dikarang</b> — pilih salah satu cara menyiapkan datanya di bawah. Semua angka dihitung sistem secara deterministik, bukan dikarang AI.
+                {bab4NonAngka
+                  ? <>Bab IV {bab4Kualitatif ? 'kualitatif' : 'campuran (mixed)'} dibangun dari <b>data penelitian</b> (transkrip wawancara/observasi &amp; analisis tema), bukan angka karangan. Tanpa data, Bab IV <b>tidak boleh dikarang</b>. {bab4Petunjuk}</>
+                  : <>Bab IV memuat hasil penelitian berupa angka. Tanpa data, Bab IV <b>tidak boleh dikarang</b> — pilih salah satu cara menyiapkan datanya di bawah. Semua angka dihitung sistem secara deterministik, bukan dikarang AI.</>}
               </p>
 
               <div className={`mb-4 rounded-lg border p-3 text-xs ${kesiapan?.siap ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-amber-400/40 bg-amber-400/10 text-amber-800 dark:text-amber-200'}`}>
@@ -1659,7 +1675,8 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                   : <>Belum ada data Bab IV.</>}
               </div>
 
-              {/* Aksi 1 — Olah Data SPSS otomatis */}
+              {/* Aksi 1 — Olah Data SPSS otomatis (kuantitatif/campuran) */}
+              {!bab4Kualitatif && (
               <section className="mb-4 rounded-lg border border-border-strong p-4">
                 <p className="text-sm font-bold text-text-primary">1. Olah Data SPSS otomatis <span className="font-normal text-text-muted">(3 kredit)</span></p>
                 <p className="mt-1 text-xs text-text-secondary">Unggah data mentah (.xlsx/.csv) dengan kolom X1…, X2…, Y… — sistem menghitung deskriptif, validitas, reliabilitas, asumsi klasik, dan regresi, lalu menyimpannya sebagai data Bab IV.</p>
@@ -1669,8 +1686,10 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                 </div>
                 {olahMsg && <p className={`mt-2 text-[11px] ${olahMsg.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-accent-red'}`}>{olahMsg.text}</p>}
               </section>
+              )}
 
-              {/* Aksi 2 — unggah tabel hasil olah data */}
+              {/* Aksi 2 — unggah tabel hasil olah data (kuantitatif/campuran) */}
+              {!bab4Kualitatif && (
               <section className="mb-4 rounded-lg border border-border-strong p-4">
                 <p className="text-sm font-bold text-text-primary">2. Unggah tabel hasil olah data <span className="font-normal text-text-muted">(.xlsx/.csv)</span></p>
                 <p className="mt-1 text-xs text-text-secondary">Punya tabel hasil dari SPSS/Excel? Unggah supaya Bab IV menyalin angka aslimu apa adanya.</p>
@@ -1680,12 +1699,13 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                 </div>
                 {tabMsg && <p className={`mt-2 text-[11px] ${tabMsg.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-accent-red'}`}>{tabMsg.text}</p>}
               </section>
+              )}
 
-              {/* Aksi 3 — tempel/unggah hasil olah data */}
+              {/* Aksi — tempel/unggah data penelitian (utama untuk kualitatif) */}
               <section className="rounded-lg border border-border-strong p-4">
-                <p className="text-sm font-bold text-text-primary">3. Tempel / unggah hasil olah data</p>
-                <p className="mt-1 text-xs text-text-secondary">Tempel tabel hasil (copy dari SPSS, Word, atau Excel) atau unggah berkas .pdf/.docx/.xlsx/.csv/.txt.</p>
-                <textarea rows={5} value={dataTeks} onChange={(e) => setDataTeks(e.target.value)} placeholder="Contoh: tabel uji t, koefisien, R², signifikansi …" className="mt-2 w-full rounded-lg border border-border-strong bg-bg-base p-3 font-mono text-xs text-text-primary" />
+                <p className="text-sm font-bold text-text-primary">{bab4Kualitatif ? '1.' : '3.'} {bab4NonAngka ? 'Tempel / unggah data penelitian (transkrip & analisis tema)' : 'Tempel / unggah hasil olah data'}</p>
+                <p className="mt-1 text-xs text-text-secondary">{bab4NonAngka ? 'Tempel transkrip wawancara/observasi atau catatan analisis temamu, atau unggah berkas .pdf/.docx/.txt/.xlsx/.csv.' : 'Tempel tabel hasil (copy dari SPSS, Word, atau Excel) atau unggah berkas .pdf/.docx/.xlsx/.csv/.txt.'}</p>
+                <textarea rows={5} value={dataTeks} onChange={(e) => setDataTeks(e.target.value)} placeholder={bab4NonAngka ? 'Tempel transkrip wawancara/observasi atau catatan analisis tema di sini…' : 'Contoh: tabel uji t, koefisien, R², signifikansi …'} className="mt-2 w-full rounded-lg border border-border-strong bg-bg-base p-3 font-mono text-xs text-text-primary" />
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <input type="file" accept=".pdf,.docx,.xlsx,.xls,.csv,.txt" onChange={(e) => { setDataFile(e.target.files?.[0] || null); setDataMsg(null); }} className="block w-full text-[11px] text-text-secondary file:mr-3 file:rounded-md file:border-0 file:bg-brand-primary file:px-4 file:py-2 file:text-xs file:font-bold file:text-white hover:file:opacity-90 sm:w-auto" />
                   <button onClick={kirimDataBab4} disabled={dataLoading || (!dataTeks.trim() && !dataFile)} className="rounded-lg bg-brand-primary px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{dataLoading ? 'Menyimpan...' : 'Simpan sebagai data Bab IV'}</button>

@@ -7,7 +7,8 @@
     "node": "22.x"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "tsx tests/statistik.test.ts && tsx tests/smartpls.test.ts",
+    "test:api": "node tests/api-olahdata.mjs && node tests/api-guardrail-metode.mjs && node tests/api-smartpls.mjs",
     "start": "node dist/index.js",
     "build": "node ./node_modules/typescript/bin/tsc",
     "dev": "npx tsx watch src/index.ts"

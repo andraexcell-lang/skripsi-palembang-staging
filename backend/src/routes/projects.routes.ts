@@ -7,6 +7,7 @@ import { supabaseAdmin, supabaseAnon } from '../config/supabase';
 import { consumeCredits, getBalance, FEATURE_COSTS } from '../services/credits.service';
 import { generateContent, generateContentStream } from '../services/ai.service';
 import { analisisSPSS } from '../services/olahdata.service';
+import { analisisSmartPLS } from '../services/smartpls.service';
 
 const router = Router();
 const db = () => supabaseAdmin || supabaseAnon;
@@ -1129,28 +1130,69 @@ function babButuhData(p: any, bab: string): boolean {
   return true;
 }
 
-/** Blok data yang disuntik ke prompt Bab IV (semua sumber, dengan aturan keras). */
+/**
+ * Golongan metode untuk framing guardrail Bab IV:
+ * - kualitatif  → sumber = transkrip/observasi & analisis tema (dataBab4), bukan angka SPSS
+ * - campuran    → butuh angka DAN transkrip
+ * - kuantitatif → sumber = olah data/angka (SPSS, tabulasi)
+ */
+export function golonganMetodeBab4(p: any): 'kualitatif' | 'campuran' | 'kuantitatif' {
+  const v = varianMetode(p?.metode);
+  if (v === 'kuantitatif' || v === 'rnd' || v === 'eksakta') return 'kuantitatif';
+  if (v === 'mixed' || v === 'ptk') return 'campuran';
+  return 'kualitatif'; // kualitatif, pustaka, hukum_normatif, hukum_empiris
+}
+
+/** Blok data yang disuntik ke prompt Bab IV (semua sumber, dengan aturan keras per metode). */
 export function dataBab4Note(p: any): string {
   const c = p?.content || {};
   const s = sumberDataBab4(p);
   if (!s.ada) return '';
+  const g = golonganMetodeBab4(p);
   const bagian: string[] = [];
-  if (c.olahData?.markdown) bagian.push(`[HASIL OLAH DATA SPSS]\n${String(c.olahData.markdown).slice(0, 12000)}`);
+  if (c.olahData?.markdown) bagian.push(`[HASIL OLAH DATA/ANGKA (SPSS)]\n${String(c.olahData.markdown).slice(0, 12000)}`);
   if (c.tabulasi) bagian.push(`[DATA TABULASI]\n${String(c.tabulasi).slice(0, 12000)}`);
-  if (c.dataBab4) bagian.push(`[DATA TEMPELAN PENULIS]\n${String(c.dataBab4).slice(0, 12000)}`);
-  return `DATA HASIL OLAH DATA (milik penulis — SATU-SATUNYA sumber angka): seluruh angka/tabel pada Bab IV WAJIB diambil PERSIS dari data di bawah; angka yang tidak ada DILARANG dikarang; bila data tidak mencukupi suatu analisis, sajikan tanpa mengarang angka.\n${bagian.join('\n\n')}\n`;
+  if (c.dataBab4) bagian.push(`[${g === 'kualitatif' ? 'DATA PENELITIAN (TRANSKRIP/OBSERVASI & ANALISIS TEMUAN)' : 'DATA TEMPELAN PENULIS'}]\n${String(c.dataBab4).slice(0, 12000)}`);
+  const aturan = g === 'kualitatif'
+    ? 'DATA PENELITIAN (milik penulis — SATU-SATUNYA sumber temuan, kutipan, dan tafsir): seluruh temuan serta kutipan informan pada Bab IV WAJIB bersumber dari data di bawah; jangan mengarang kutipan, informan, atau tema yang tidak ada; bila data tidak mencukupi, sajikan apa adanya tanpa menambah temuan fiktif.'
+    : 'DATA HASIL OLAH DATA (milik penulis — SATU-SATUNYA sumber angka): seluruh angka/tabel pada Bab IV WAJIB diambil PERSIS dari data di bawah; angka yang tidak ada DILARANG dikarang; bila data tidak mencukupi suatu analisis, sajikan tanpa mengarang angka.';
+  return `${aturan}\n${bagian.join('\n\n')}\n`;
 }
 
-/** Badan galat standar bila Bab IV diminta tanpa data. */
-function galatButuhData(id: string) {
+/** Badan galat standar bila Bab IV diminta tanpa data (wording per metode). */
+function galatButuhData(id: string, p?: any) {
+  const g = golonganMetodeBab4(p);
+  const aksiAngka = {
+    olahData: `/api/projects/${id}/olah-data/spss`,
+    tabulasi: `/api/projects/${id}/tabulasi`,
+    dataBab4: `/api/projects/${id}/data-bab4`,
+  };
+  const aksiKualitatif = {
+    dataBab4: `/api/projects/${id}/data-bab4`,
+    tabulasi: `/api/projects/${id}/tabulasi`,
+    olahData: `/api/projects/${id}/olah-data/spss`,
+  };
+  if (g === 'kualitatif') {
+    return {
+      error: 'Bab IV penelitian kualitatif memerlukan data — tempel transkrip wawancara/observasi beserta hasil analisis temanya dulu. Bab IV tidak boleh dikarang tanpa data.',
+      code: 'BAB4_BUTUH_DATA',
+      metode: g,
+      aksi: aksiKualitatif,
+    };
+  }
+  if (g === 'campuran') {
+    return {
+      error: 'Bab IV penelitian campuran (mixed) memerlukan data — siapkan angka untuk bagian kuantitatif dan transkrip/analisis tema untuk bagian kualitatif. Bab IV tidak boleh dikarang tanpa data.',
+      code: 'BAB4_BUTUH_DATA',
+      metode: g,
+      aksi: aksiKualitatif,
+    };
+  }
   return {
     error: 'Bab IV memerlukan hasil olah data. Unggah/pilih data dulu (Olah Data SPSS, tabulasi, atau tempel hasil) — Bab IV tidak boleh dikarang tanpa data.',
     code: 'BAB4_BUTUH_DATA',
-    aksi: {
-      olahData: `/api/projects/${id}/olah-data/spss`,
-      tabulasi: `/api/projects/${id}/tabulasi`,
-      dataBab4: `/api/projects/${id}/data-bab4`,
-    },
+    metode: g,
+    aksi: aksiAngka,
   };
 }
 
@@ -1194,7 +1236,7 @@ router.post('/:id/generate-bab', requireAuthOrKey, async (req: AuthRequest, res)
     const { data: p, error } = await db().from('projects').select('*').eq('id', id).eq('user_id', req.userId!).single();
     if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
     // GUARDRAIL: Bab IV tanpa data → tolak SEBELUM potong kredit.
-    if (babButuhData(p, bab) && !sumberDataBab4(p).ada) return res.status(422).json(galatButuhData(id));
+    if (babButuhData(p, bab) && !sumberDataBab4(p).ada) return res.status(422).json(galatButuhData(id, p));
     const cost = biayaBab(p, bab);
     try {
       await consumeCredits(req.userId!, 'bab', `proyek:${id}:${bab}`, cost);
@@ -1251,7 +1293,7 @@ router.post('/:id/generate-bab-stream', requireAuthOrKey, async (req: AuthReques
       return res.end();
     }
     // GUARDRAIL: Bab IV tanpa data → tolak lewat SSE, SEBELUM potong kredit.
-    if (babButuhData(p, bab) && !sumberDataBab4(p).ada) { send('error', galatButuhData(id)); return res.end(); }
+    if (babButuhData(p, bab) && !sumberDataBab4(p).ada) { send('error', galatButuhData(id, p)); return res.end(); }
     try {
       const r = await consumeCredits(req.userId!, 'bab', `proyek:${id}:${bab}`, cost);
       send('cost', { cost: r.cost });
@@ -1645,6 +1687,51 @@ router.post('/:id/olah-data/spss/terapkan', requireAuthOrKey, async (req: AuthRe
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
+// Olah Data SmartPLS — PLS-SEM deterministik (outer/inner model, bootstrapping seed tetap).
+router.post('/:id/olah-data/smartpls', requireAuthOrKey, (req: AuthRequest, res, next) => {
+  upOlah(req, res, (err: any) => (err ? res.status(400).json({ error: `Upload gagal: ${err.message || err}` }) : next()));
+}, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { data: p, error } = await db().from('projects').select('content').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+
+    let teks = '';
+    if (req.file) teks = teksDariFileOlah(req.file);
+    else if (typeof req.body?.csv === 'string') teks = req.body.csv;
+    if (teks.trim().length < 20) return res.status(400).json({ error: 'Data kosong. Kirim file .xlsx/.csv atau `csv`.' });
+
+    let mapping: Record<string, string[]> | undefined;
+    if (req.body?.mapping) { try { mapping = JSON.parse(String(req.body.mapping)); } catch { /* abaikan mapping rusak */ } }
+
+    let hasil;
+    try { hasil = analisisSmartPLS(teks.slice(0, 40000), mapping); }
+    catch (e: any) { return res.status(400).json({ error: e.message }); }
+
+    let biaya = 0;
+    try {
+      const r = await consumeCredits(req.userId!, 'smartpls', `proyek:${id}:smartpls`);
+      biaya = r.cost;
+    } catch (e: any) {
+      if (e.code === 'INSUFFICIENT_CREDITS') return res.status(402).json({ error: e.message, remaining: e.remaining });
+      throw e;
+    }
+
+    const disimpan = req.query.simpan === '1';
+    if (disimpan) await simpanOlahData(id, req.userId!, hasil);
+    res.json({ ok: true, biaya, disimpan, ...hasil });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+router.post('/:id/olah-data/smartpls/terapkan', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const hasil = req.body?.hasil || req.body;
+    await simpanOlahData(id, req.userId!, hasil);
+    res.json({ ok: true, siapBab4: true, ringkas: String(hasil?.ringkas || '') });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
 router.get('/:id/olah-data', requireAuthOrKey, async (req: AuthRequest, res) => {
   try {
     const { data: p, error } = await db().from('projects').select('content').eq('id', String(req.params.id)).eq('user_id', req.userId!).single();
@@ -1673,14 +1760,20 @@ router.get('/:id/bab4/kesiapan', requireAuthOrKey, async (req: AuthRequest, res)
     const { data: p, error } = await db().from('projects').select('*').eq('id', id).eq('user_id', req.userId!).single();
     if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
     const s = sumberDataBab4(p);
+    const g = golonganMetodeBab4(p);
+    const aksi = g === 'kualitatif'
+      ? { dataBab4: `/api/projects/${id}/data-bab4`, tabulasi: `/api/projects/${id}/tabulasi`, olahData: `/api/projects/${id}/olah-data/spss` }
+      : { olahData: `/api/projects/${id}/olah-data/spss`, tabulasi: `/api/projects/${id}/tabulasi`, dataBab4: `/api/projects/${id}/data-bab4` };
     res.json({
       siap: s.ada, jenis: s.jenis, ringkas: s.ringkas, panjang: s.panjang,
+      metode: g,
+      petunjuk: g === 'kualitatif'
+        ? 'Penelitian kualitatif: tempel transkrip wawancara/observasi beserta catatan analisis tema sebagai data Bab IV.'
+        : g === 'campuran'
+          ? 'Penelitian campuran (mixed): siapkan angka untuk bagian kuantitatif dan transkrip/analisis tema untuk bagian kualitatif.'
+          : 'Penelitian kuantitatif: unggah data mentah (.xlsx/.csv) atau tempel tabel hasil SPSS/Excel.',
       butuhData: babButuhData(p, 'bab4'),
-      aksi: {
-        olahData: `/api/projects/${id}/olah-data/spss`,
-        tabulasi: `/api/projects/${id}/tabulasi`,
-        dataBab4: `/api/projects/${id}/data-bab4`,
-      },
+      aksi,
     });
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
@@ -1772,7 +1865,7 @@ router.post('/:id/generate-subbab', requireAuthOrKey, async (req: AuthRequest, r
     const key = `${bab}:${sub}`;
     if ((p.content || {})[key] && !force) return res.json({ text: p.content[key], cached: true, cost: 0 });
     // GUARDRAIL: Bab IV tanpa data → tolak sebelum potong kredit.
-    if (babButuhData(p, bab) && !sumberDataBab4(p).ada) return res.status(422).json(galatButuhData(id));
+    if (babButuhData(p, bab) && !sumberDataBab4(p).ada) return res.status(422).json(galatButuhData(id, p));
     const { data: paid } = await d.from('credit_ledger').select('id').eq('user_id', req.userId!).eq('ref', `proyek:${id}:${bab}`).limit(1);
     let cost = 0;
     if (force || ((!paid || !paid.length) && !(p.content || {})[bab])) {
@@ -1823,7 +1916,7 @@ router.post('/:id/generate-subbab-stream', requireAuthOrKey, async (req: AuthReq
       return res.end();
     }
     // GUARDRAIL: Bab IV tanpa data → tolak lewat SSE sebelum potong kredit.
-    if (babButuhData(p, bab) && !sumberDataBab4(p).ada) { send('error', galatButuhData(id)); return res.end(); }
+    if (babButuhData(p, bab) && !sumberDataBab4(p).ada) { send('error', galatButuhData(id, p)); return res.end(); }
     const d = db();
     const { data: paid } = await d.from('credit_ledger').select('id').eq('user_id', req.userId!).eq('ref', `proyek:${id}:${bab}`).limit(1);
     let cost = 0;
