@@ -187,6 +187,51 @@ export async function apiDownloadJob(proyekId: string, jobId: string, namaBawaan
   URL.revokeObjectURL(a.href);
 }
 
+// Unduh hasil olah data (hasil analisis yang sudah ada) → Word/Excel. Gratis.
+// Memakai POST /api/files/olah-unduh agar tidak bergantung pada proyek tersimpan.
+export async function apiDownloadOlah(format: 'docx' | 'xlsx', payload: {
+  judul?: string;
+  markdown?: string;
+  angka?: any;
+  ringkas?: string;
+  n?: number;
+  variabel?: string[];
+  dibuat?: string;
+}) {
+  const token = await authToken();
+  const res = await fetch(`${API}/api/files/olah-unduh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ format, ...payload }),
+  });
+  if (!res.ok) throw new ApiError((await res.json().catch(() => ({}))).error || 'Gagal mengunduh hasil olah data.', res.status);
+  const disp = res.headers.get('Content-Disposition') || '';
+  const nm = /filename="([^"]+)"/.exec(disp)?.[1] || `hasil-olah-data.${format === 'xlsx' ? 'xlsx' : 'docx'}`;
+  const blob = await res.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = nm;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// Unduh hasil olah data proyek yang TERSIMPAN → GET /api/projects/:id/olah-data/unduh
+export async function apiDownloadOlahProyek(proyekId: string, format: 'docx' | 'xlsx' = 'docx') {
+  const token = await authToken();
+  const res = await fetch(`${API}/api/projects/${proyekId}/olah-data/unduh?format=${format}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new ApiError((await res.json().catch(() => ({}))).error || 'Gagal mengunduh hasil olah data.', res.status);
+  const disp = res.headers.get('Content-Disposition') || '';
+  const nm = /filename="([^"]+)"/.exec(disp)?.[1] || `hasil-olah-data.${format}`;
+  const blob = await res.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = nm;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 // Unduh BJT (Buku Jawaban Tugas) Tuton UT — POST /api/files/bjt → .docx bersampul
 export async function apiDownloadBjt(data: {
   mataKuliah: string;

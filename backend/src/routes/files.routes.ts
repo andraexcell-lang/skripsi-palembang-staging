@@ -9,6 +9,7 @@ import { analisisSPSS } from '../services/olahdata.service';
 import { analisisSmartPLS } from '../services/smartpls.service';
 import { analisisEViews } from '../services/eviews.service';
 import { crossrefTop } from './projects.routes';
+import { buatDocxOlah, buatXlsxOlah, slugUnduhan } from '../utils/olahunduh';
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
@@ -613,6 +614,31 @@ router.post('/eviews', requireAuth, upload.single('file'), async (req: AuthReque
     }
 
     res.json({ ok: true, n: hasil.n, variabel: hasil.variabel, lengkap: { angka: hasil.angka, markdown: hasil.markdown, ringkas: hasil.ringkas } });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Unduh hasil olah data sebagai Word (.docx) atau Excel (.xlsx).
+// Gratis — hasil sudah dibayar saat analisis; endpoint hanya memformat ulang.
+// Body: { format: 'docx'|'xlsx', judul?, markdown, angka?, ringkas?, n?, variabel?, dibuat? }
+router.post('/olah-unduh', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const format = String(req.body?.format || 'docx').toLowerCase();
+    const p = {
+      judul: req.body?.judul, markdown: req.body?.markdown, angka: req.body?.angka,
+      ringkas: req.body?.ringkas, n: req.body?.n, variabel: req.body?.variabel, dibuat: req.body?.dibuat,
+    };
+    if (!String(p.markdown || '').trim() && !p.angka) return res.status(400).json({ error: 'Tidak ada hasil untuk diunduh.' });
+    const slug = slugUnduhan(p.judul);
+    if (format === 'xlsx' || format === 'excel') {
+      const buf = buatXlsxOlah(p);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${slug}.xlsx"`);
+      return res.send(buf);
+    }
+    const buf = await buatDocxOlah(p);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    res.setHeader('Content-Disposition', `attachment; filename="${slug}.docx"`);
+    res.send(buf);
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { aiGenerate, apiGet, apiPost, apiDelete, isInsufficientCredits } from "@/lib/api";
+import { aiGenerate, apiGet, apiPost, apiDelete, apiDownloadOlah, isInsufficientCredits } from "@/lib/api";
 import CreditBadge from "@/components/CreditBadge";
 
 import { useEffect, useRef, useState } from "react";
@@ -171,6 +171,9 @@ export default function OlahDataPage() {
   const [proyekId, setProyekId] = useState("");
   const [terapkanLoading, setTerapkanLoading] = useState(false);
   const [terapkanMsg, setTerapkanMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // Unduh hasil olah data deterministik → Word/Excel (gratis, hasil sudah dibayar)
+  const [unduhLoading, setUnduhLoading] = useState<string | null>(null);
+  const [unduhMsg, setUnduhMsg] = useState<{ ok: boolean; text: string } | null>(null);
   // SPSS Lanjutan: mode + pemetaan variabel + preview kolom
   const [lanjutanMode, setLanjutanMode] = useState("korelasi");
   const [lanMode, setLanMode] = useState<Record<string, string>>({});
@@ -251,6 +254,27 @@ export default function OlahDataPage() {
       setTerapkanMsg({ ok: false, text: e.message });
     }
     setTerapkanLoading(false);
+  };
+
+  const unduhOlah = async (format: "docx" | "xlsx") => {
+    if (!lengkap) return;
+    setUnduhLoading(format);
+    setUnduhMsg(null);
+    try {
+      await apiDownloadOlah(format, {
+        judul: `Hasil Olah Data — ${TOOLS.find((t) => t.id === selectedTool)?.judul || "Analisis"}`,
+        markdown: lengkap.markdown,
+        angka: lengkap.angka,
+        ringkas: lengkap.ringkas,
+        n: lengkap.n,
+        variabel: lengkap.variabel,
+        dibuat: lengkap.dibuat,
+      });
+      setUnduhMsg({ ok: true, text: `Berhasil mengunduh .${format}.` });
+    } catch (e: any) {
+      setUnduhMsg({ ok: false, text: `Gagal mengunduh: ${e?.message || "tidak diketahui"}` });
+    }
+    setUnduhLoading(null);
   };
 
   const alatDeterministik = selectedTool === "spss" || selectedTool === "spss-lanjutan" || selectedTool === "smartpls" || selectedTool === "eviews";
@@ -666,6 +690,19 @@ export default function OlahDataPage() {
                      {lengkap.interpretasi && (
                        <p className="mt-4 text-xs leading-relaxed text-text-secondary">{lengkap.interpretasi}</p>
                      )}
+
+                     {/* Unduh hasil olahan → Word/Excel (gratis, sudah dibayar saat analisis) */}
+                     <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3">
+                       <span className="text-xs font-bold text-text-primary">Unduh hasil:</span>
+                       <button onClick={() => unduhOlah("docx")} disabled={!!unduhLoading} className="rounded-lg border border-border-strong bg-bg-base px-3 py-1.5 text-xs font-bold text-text-primary hover:border-brand-primary disabled:opacity-50">
+                         {unduhLoading === "docx" ? "Menyiapkan..." : "Unduh Word (.docx)"}
+                       </button>
+                       <button onClick={() => unduhOlah("xlsx")} disabled={!!unduhLoading} className="rounded-lg border border-border-strong bg-bg-base px-3 py-1.5 text-xs font-bold text-text-primary hover:border-brand-primary disabled:opacity-50">
+                         {unduhLoading === "xlsx" ? "Menyiapkan..." : "Unduh Excel (.xlsx)"}
+                       </button>
+                       <span className="text-[11px] text-text-muted">Gratis — hasil sudah dibayar saat analisis.</span>
+                     </div>
+                     {unduhMsg && <p className={`mt-2 text-[11px] ${unduhMsg.ok ? "text-emerald-600 dark:text-emerald-400" : "text-accent-red"}`}>{unduhMsg.text}</p>}
 
                      {/* Jadikan Data Bab IV — guardrail "no data → no Bab IV" */}
                      <div className="mt-6 space-y-2 border-t border-border-subtle pt-4">

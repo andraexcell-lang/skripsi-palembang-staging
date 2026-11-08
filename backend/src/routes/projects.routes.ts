@@ -11,6 +11,7 @@ import { analisisSmartPLS } from '../services/smartpls.service';
 import { analisisEViews } from '../services/eviews.service';
 import { analisisSPSSLanjutan } from '../services/spsslanjutan.service';
 import { antreJob, ambilJob, batalkanJob, daftarJob, statistikJob, KonteksJob } from '../services/jobqueue.service';
+import { buatDocxOlah, buatXlsxOlah, slugUnduhan } from '../utils/olahunduh';
 
 const router = Router();
 const db = () => supabaseAdmin || supabaseAnon;
@@ -1217,12 +1218,30 @@ function galatButuhBab5(id: string, p?: any) {
 }
 
 /**
+ * Cek apakah permintaan berhak melewati guardrail lewat `?paksa=1` (atau body `paksa:true`).
+ * Default MATI: hanya akun dengan `profiles.plan = 'admin'` yang boleh. Non-admin yang
+ * mengirim `paksa=1` tetap kena guardrail (tidak ada eskalasi hak).
+ */
+async function izinPaksa(req: AuthRequest): Promise<boolean> {
+  const q = req.query?.paksa;
+  const b = (req.body || {}).paksa;
+  const minta = q === '1' || q === 'true' || b === true || b === '1' || b === 'true';
+  if (!minta || !req.userId) return false;
+  try {
+    const { data, error } = await db().from('profiles').select('plan').eq('id', req.userId).single();
+    return !error && data?.plan === 'admin';
+  } catch { return false; }
+}
+
+/**
  * Guardrail terpadu sebelum generate bab: kembalikan badan galat (dikirim sebagai
  * 422 pada REST atau event `error` pada SSE) bila belum lolos, atau null bila boleh lanjut.
  * - Bab IV butuh data (Olah Data/tabulasi/tempelan), sesuai golongan metode.
  * - Bab V butuh Bab IV sudah ada.
+ * `paksa=true` (khusus admin) melewati kedua aturan — default mati.
  */
-export function galatSebelumGenerate(id: string, p: any, bab: string): any | null {
+export function galatSebelumGenerate(id: string, p: any, bab: string, paksa = false): any | null {
+  if (paksa) return null;
   if (babButuhData(p, bab) && !sumberDataBab4(p).ada) return galatButuhData(id, p);
   if (babButuhBab4(p, bab) && !String((p?.content || {}).bab4 || '').trim()) return galatButuhBab5(id, p);
   return null;
@@ -1268,7 +1287,7 @@ router.post('/:id/generate-bab', requireAuthOrKey, async (req: AuthRequest, res)
     const { data: p, error } = await db().from('projects').select('*').eq('id', id).eq('user_id', req.userId!).single();
     if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
     // GUARDRAIL: Bab IV tanpa data → tolak SEBELUM potong kredit.
-    const gx = galatSebelumGenerate(id, p, bab);
+    const gx = galatSebelumGenerate(id, p, bab, await izinPaksa(req));
     if (gx) return res.status(422).json(gx);
     const cost = biayaBab(p, bab);
     try {
@@ -1326,7 +1345,7 @@ router.post('/:id/generate-bab-stream', requireAuthOrKey, async (req: AuthReques
       return res.end();
     }
     // GUARDRAIL: Bab IV tanpa data → tolak lewat SSE, SEBELUM potong kredit.
-    const gx = galatSebelumGenerate(id, p, bab);
+    const gx = galatSebelumGenerate(id, p, bab, await izinPaksa(req));
     if (gx) { send('error', gx); return res.end(); }
     try {
       const r = await consumeCredits(req.userId!, 'bab', `proyek:${id}:${bab}`, cost);
@@ -1395,7 +1414,7 @@ router.post('/:id/jobs/bab', requireAuthOrKey, async (req: AuthRequest, res) => 
     }
 
     // GUARDRAIL sebelum potong kredit.
-    const gx = galatSebelumGenerate(id, p, bab);
+    const gx = galatSebelumGenerate(id, p, bab, await izinPaksa(req));
     if (gx) return res.status(422).json(gx);
 
     // Dedup: satu tugas aktif per proyek+bab.
@@ -2042,6 +2061,41 @@ router.get('/:id/olah-data', requireAuthOrKey, async (req: AuthRequest, res) => 
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
+// Unduh hasil olah data tersimpan → Word (.docx) / Excel (.xlsx). Gratis (sudah dibayar saat analisis).
+router.get('/:id/olah-data/unduh', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { data: p, error } = await db().from('projects').select('content, judul').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    const olah = (p.content || {}).olahData;
+    if (!olah || (!String(olah.markdown || '').trim() && !olah.angka)) {
+      return res.status(404).json({ error: 'Belum ada hasil olah data tersimpan untuk proyek ini.' });
+    }
+    const format = String(req.query.format || 'docx').toLowerCase();
+    const judul = String(req.body?.judul || `Hasil Olah Data — ${String((p as any).judul || '') || id}`).trim();
+    const payload = {
+      judul,
+      markdown: olah.markdown,
+      angka: olah.angka,
+      ringkas: olah.ringkas,
+      n: olah.n,
+      variabel: olah.variabel,
+      dibuat: olah.dibuat,
+    };
+    const slug = slugUnduhan(judul);
+    if (format === 'xlsx' || format === 'excel') {
+      const buf = buatXlsxOlah(payload);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${slug}.xlsx"`);
+      return res.send(buf);
+    }
+    const buf = await buatDocxOlah(payload);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    res.setHeader('Content-Disposition', `attachment; filename="${slug}.docx"`);
+    return res.send(buf);
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
 router.delete('/:id/olah-data', requireAuthOrKey, async (req: AuthRequest, res) => {
   try {
     const id = String(req.params.id);
@@ -2319,7 +2373,7 @@ router.post('/:id/generate-subbab', requireAuthOrKey, async (req: AuthRequest, r
     const key = `${bab}:${sub}`;
     if ((p.content || {})[key] && !force) return res.json({ text: p.content[key], cached: true, cost: 0 });
     // GUARDRAIL: Bab IV tanpa data → tolak sebelum potong kredit.
-    const gx = galatSebelumGenerate(id, p, bab);
+    const gx = galatSebelumGenerate(id, p, bab, await izinPaksa(req));
     if (gx) return res.status(422).json(gx);
     const { data: paid } = await d.from('credit_ledger').select('id').eq('user_id', req.userId!).eq('ref', `proyek:${id}:${bab}`).limit(1);
     let cost = 0;
@@ -2371,7 +2425,7 @@ router.post('/:id/generate-subbab-stream', requireAuthOrKey, async (req: AuthReq
       return res.end();
     }
     // GUARDRAIL: Bab IV tanpa data → tolak lewat SSE sebelum potong kredit.
-    const gx = galatSebelumGenerate(id, p, bab);
+    const gx = galatSebelumGenerate(id, p, bab, await izinPaksa(req));
     if (gx) { send('error', gx); return res.end(); }
     const d = db();
     const { data: paid } = await d.from('credit_ledger').select('id').eq('user_id', req.userId!).eq('ref', `proyek:${id}:${bab}`).limit(1);
