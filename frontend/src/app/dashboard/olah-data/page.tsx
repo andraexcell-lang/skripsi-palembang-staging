@@ -352,7 +352,8 @@ export default function OlahDataPage() {
     apiGet("/api/projects").then((r: any) => {
       const items = r.items || [];
       setProyekList(items);
-      if (items[0]) setProyekId(items[0].id);
+      // JANGAN otomatis memilih proyek pertama: proyek tujuan ditentukan dari
+      // judul penelitian yang sedang dikerjakan (lihat `nilaiProyek`).
     }).catch(() => { /* abaikan */ });
   }, []);
 
@@ -435,17 +436,47 @@ export default function OlahDataPage() {
     } catch { /* abaikan */ }
   }
 
+  // Tujuan "Jadikan Data Bab IV" ditentukan dari judul penelitian yang sedang
+  // dikerjakan, bukan dari proyek pertama di daftar. Bila belum ada proyek dengan
+  // judul yang sama, tawarkan opsi membuat proyek baru dari judul tersebut.
+  const normJudul = (s: string) => String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
+  const proyekCocok = proyekList.find((p) => normJudul(p.judul) === normJudul(judul));
+  const bisaBuatBaru = judul.trim().length >= 10 && !proyekCocok;
+  const nilaiProyek = proyekId && (proyekId === "__baru__" || proyekList.some((p) => p.id === proyekId))
+    ? proyekId
+    : (proyekCocok?.id || (judul.trim().length >= 10 ? "__baru__" : (proyekList[0]?.id || "")));
+
   const terapkanBab4 = async () => {
-    if (!lengkap || !proyekId) return;
+    if (!lengkap) return;
+    let targetId = nilaiProyek;
     setTerapkanLoading(true);
     setTerapkanMsg(null);
     try {
+      // Bila opsi "proyek baru" dipilih, buat proyek dari judul penelitian dulu.
+      if (targetId === "__baru__") {
+        const j = judul.trim();
+        if (j.length < 10) {
+          setTerapkanMsg({ ok: false, text: "Judul minimal 10 karakter untuk membuat proyek baru. Lengkapi “Judul penelitian” dulu." });
+          setTerapkanLoading(false);
+          return;
+        }
+        const metode = selectedTool === "eviews" ? "Kuantitatif — Data Sekunder" : "Kuantitatif";
+        const baru = await apiPost("/api/projects", { judul: j, jenis: "skripsi", metode, tahap: "full" });
+        targetId = baru.item.id;
+        setProyekList((prev) => [baru.item, ...prev]);
+        setProyekId(targetId);
+      }
+      if (!targetId) {
+        setTerapkanMsg({ ok: false, text: "Pilih proyek tujuan dulu." });
+        setTerapkanLoading(false);
+        return;
+      }
       const alat = selectedTool === "smartpls" ? "smartpls" : selectedTool === "eviews" ? "eviews"
         : (selectedTool === "spss" && spssTab === "lanjutan") ? "spss/lanjutan" : "spss";
-      const r = await apiPost(`/api/projects/${proyekId}/olah-data/${alat}/terapkan`, { hasil: lengkap });
+      const r = await apiPost(`/api/projects/${targetId}/olah-data/${alat}/terapkan`, { hasil: lengkap });
       setTerapkanMsg({ ok: true, text: `Tersimpan${r.ringkas ? ` (${r.ringkas})` : ""}. Membuka studio untuk generate Bab IV...` });
-      apiGet(`/api/projects/${proyekId}/olah-data`).then((x: any) => setSimpanan(x.item || null)).catch(() => {});
-      router.push(`/dashboard/studio/${proyekId}?bab4auto=1`);
+      apiGet(`/api/projects/${targetId}/olah-data`).then((x: any) => setSimpanan(x.item || null)).catch(() => {});
+      router.push(`/dashboard/studio/${targetId}?bab4auto=1`);
     } catch (e: any) {
       setTerapkanMsg({ ok: false, text: e.message });
     }
@@ -835,17 +866,22 @@ export default function OlahDataPage() {
 
           <div className="mt-6 space-y-2 border-t border-border-subtle pt-4">
             <label className="block text-xs font-bold text-text-primary">Jadikan Data Bab IV (pilih proyek)</label>
-            {proyekList.length ? (
+            {(proyekList.length > 0 || bisaBuatBaru) ? (
               <div className="flex flex-wrap items-center gap-2">
-                <select value={proyekId} onChange={(e) => { setProyekId(e.target.value); setTerapkanMsg(null); }} className="rounded-lg border border-border-strong bg-bg-base px-3 py-2 text-xs text-text-primary">
+                <select value={nilaiProyek} onChange={(e) => { setProyekId(e.target.value); setTerapkanMsg(null); }} className="max-w-full rounded-lg border border-border-strong bg-bg-base px-3 py-2 text-xs text-text-primary">
                   {proyekList.map((p) => <option key={p.id} value={p.id}>{p.judul}</option>)}
+                  {bisaBuatBaru && <option value="__baru__">➕ Buat proyek baru: “{judul.trim()}”</option>}
                 </select>
-                <button onClick={terapkanBab4} disabled={!proyekId || terapkanLoading} className="rounded-lg bg-brand-primary px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
+                <button onClick={terapkanBab4} disabled={!nilaiProyek || terapkanLoading} className="rounded-lg bg-brand-primary px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
                   {terapkanLoading ? "Menyimpan..." : "Jadikan Data Bab IV"}
                 </button>
               </div>
             ) : (
-              <p className="text-xs text-text-muted">Belum ada proyek. Buat proyek dulu untuk memakai hasil ini sebagai data Bab IV.</p>
+              <p className="text-xs text-text-muted">
+                {proyekList.length
+                  ? "Isi “Judul penelitian” minimal 10 karakter untuk membuat proyek baru, atau pilih proyek di atas."
+                  : "Belum ada proyek. Isi “Judul penelitian” (minimal 10 karakter) untuk membuat proyek baru secara otomatis."}
+              </p>
             )}
             {terapkanMsg && <p className={`text-[11px] ${terapkanMsg.ok ? "text-emerald-600 dark:text-emerald-400" : "text-accent-red"}`}>{terapkanMsg.text}</p>}
           </div>
