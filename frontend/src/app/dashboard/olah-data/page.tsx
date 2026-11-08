@@ -216,7 +216,7 @@ function Tombol({ children, onClick, disabled, variant = "primary", icon }: {
 }) {
   const base = "inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50";
   const styles = variant === "primary"
-    ? "bg-brand-primary text-white hover:bg-brand-primary-hover"
+    ? "bg-teal-600 text-white hover:bg-teal-700"
     : "border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300";
   return <button type="button" onClick={onClick} disabled={disabled} className={`${base} ${styles}`}>{icon}{children}</button>;
 }
@@ -304,6 +304,7 @@ export default function OlahDataPage() {
   const [proyekList, setProyekList] = useState<any[]>([]);
   const [proyekId, setProyekId] = useState("");
   const [simpanan, setSimpanan] = useState<any>(null);
+  const [simpananBuka, setSimpananBuka] = useState(false);
   const [terapkanLoading, setTerapkanLoading] = useState(false);
   const [terapkanMsg, setTerapkanMsg] = useState<{ ok: boolean; text: string } | null>(null);
   // Unduh hasil olah data deterministik → Word/Excel (gratis, hasil sudah dibayar)
@@ -704,6 +705,7 @@ export default function OlahDataPage() {
     setUnduhMsg(null);
     setJob(null);
     setModeAntrean(false);
+    setSimpananBuka(false);
     setFokus("");
     setPembicara("");
     setTopikWawancara("");
@@ -713,6 +715,12 @@ export default function OlahDataPage() {
   }
 
   const toolAktif = TOOLS.find((t) => t.id === selectedTool);
+  // Baris hasil tersimpan: nama proyek + tanggal (paritas kartu "tersimpan" referensi).
+  const jumlahSimpanan = simpanan ? 1 : 0;
+  const judulSimpanan = proyekList.find((p) => p.id === proyekId)?.judul || "Hasil Olah Data";
+  const tanggalSimpanan = simpanan?.dibuat
+    ? new Date(simpanan.dibuat).toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })
+    : "";
 
   const kartuHasil = hasil ? (
     <div className="mt-4 rounded-2xl border border-brand-primary/20 bg-bg-surface p-5 shadow-sm sm:p-6">
@@ -980,16 +988,26 @@ export default function OlahDataPage() {
       </div>
 
       {simpanan && (
-        <div className="mt-4 flex items-center gap-3 rounded-xl border border-border-subtle bg-bg-surface-hover px-3 py-2.5">
-          <div className="text-text-muted"><IcDoc size={18} /></div>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-semibold text-text-primary">Hasil olah data tersimpan{simpanan.n ? ` · N=${simpanan.n}` : ""}</p>
-            <p className="text-[10px] text-text-muted">Bisa diunduh Word/Excel tanpa potong kredit</p>
+        <div className="mt-4 rounded-xl border border-border-subtle bg-bg-surface-hover px-3 py-2.5">
+          <div className="flex items-center gap-3">
+            <div className="shrink-0 text-text-muted"><IcDoc size={18} /></div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-text-primary">{judulSimpanan}</p>
+              <p className="text-[10px] text-text-muted">{tanggalSimpanan}</p>
+            </div>
+            <span className="shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">selesai</span>
+            <button onClick={() => setSimpananBuka((v) => !v)} aria-label="Buka detail hasil tersimpan" aria-expanded={simpananBuka} className="shrink-0 text-text-muted hover:text-text-primary">
+              <IcChevron size={16} className={simpananBuka ? "rotate-90 transition-transform" : "transition-transform"} />
+            </button>
+            <button onClick={hapusSimpanan} aria-label="Hapus hasil tersimpan" className="shrink-0 text-text-muted hover:text-accent-red"><IcTrash /></button>
           </div>
-          <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">selesai</span>
-          <button onClick={() => unduhSimpanan("docx")} className="text-[11px] font-semibold text-brand-primary hover:underline">Word</button>
-          <button onClick={() => unduhSimpanan("xlsx")} className="text-[11px] font-semibold text-brand-primary hover:underline">Excel</button>
-          <button onClick={hapusSimpanan} aria-label="Hapus hasil tersimpan" className="text-text-muted hover:text-accent-red"><IcTrash /></button>
+          {simpananBuka && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border-subtle pt-2">
+              <span className="text-[10px] text-text-muted">{simpanan.n ? `N=${simpanan.n} · ` : ""}Unduh tanpa potong kredit:</span>
+              <button onClick={() => unduhSimpanan("docx")} className="rounded-md border border-border-strong bg-bg-surface px-2.5 py-1 text-[11px] font-semibold text-text-primary hover:border-teal-600">Word</button>
+              <button onClick={() => unduhSimpanan("xlsx")} className="rounded-md border border-border-strong bg-bg-surface px-2.5 py-1 text-[11px] font-semibold text-text-primary hover:border-teal-600">Excel</button>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -1086,6 +1104,14 @@ export default function OlahDataPage() {
             ? "Transkrip siap dianalisis. Kamu bisa menambah informan di bawah."
             : "Belum ada transkrip selesai. Buat dulu di Transkripsi Wawancara, atau tempel teks manual di bawah."}
         </p>
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <span className="text-xs font-bold text-text-primary">
+            Teks wawancara manual <span className="font-normal text-text-muted">(opsional)</span>
+          </span>
+          <button onClick={() => setInforman((arr) => [...arr, { nama: "", teks: "" }])} className="inline-flex items-center gap-1.5 rounded-lg border border-border-strong px-3 py-1.5 text-xs font-semibold text-text-secondary hover:text-text-primary">
+            <IcPlus size={14} /> Tambah informan
+          </button>
+        </div>
         <div className="mt-3 space-y-3">
           {informan.map((inf, idx) => (
             <div key={idx} className="rounded-lg border border-border-subtle bg-bg-surface p-3">
@@ -1099,9 +1125,6 @@ export default function OlahDataPage() {
             </div>
           ))}
         </div>
-        <button onClick={() => setInforman((arr) => [...arr, { nama: "", teks: "" }])} className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-border-strong px-3 py-1.5 text-xs font-semibold text-text-secondary hover:text-text-primary">
-          <IcPlus size={14} /> Tambah informan
-        </button>
       </div>
 
       <div className="mt-5">
@@ -1210,7 +1233,7 @@ export default function OlahDataPage() {
 
       <div className="flex-1 overflow-y-auto pb-24">
         {!selectedTool ? (
-          <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
+          <div className="mx-auto w-full max-w-2xl px-4 py-8 sm:px-6">
             <div className="mb-6 flex items-start gap-3">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-primary/10 text-brand-primary"><IcChart /></div>
               <div>
@@ -1219,7 +1242,7 @@ export default function OlahDataPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4">
               {TOOLS.map((t) => (
                 <button key={t.id} type="button" onClick={() => { setSelectedTool(t.id); setHasil(""); setLengkap(null); }}
                   className="group flex flex-col rounded-2xl border border-border-subtle bg-bg-surface p-5 text-left transition-colors hover:border-brand-primary/60 hover:shadow-sm">
@@ -1235,6 +1258,9 @@ export default function OlahDataPage() {
                   <p className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-text-muted">
                     <IcCoin /> {t.harga}
                   </p>
+                  {t.id === "spss" && jumlahSimpanan > 0 && (
+                    <p className="mt-1.5 text-[11px] text-text-muted">{jumlahSimpanan} analisis tersimpan</p>
+                  )}
                 </button>
               ))}
             </div>
