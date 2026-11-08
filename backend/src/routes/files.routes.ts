@@ -7,6 +7,7 @@ import { consumeCredits, addCredits, FEATURE_COSTS } from '../services/credits.s
 import { generateContent } from '../services/ai.service';
 import { analisisSPSS } from '../services/olahdata.service';
 import { analisisSmartPLS } from '../services/smartpls.service';
+import { analisisEViews } from '../services/eviews.service';
 import { crossrefTop } from './projects.routes';
 
 const router = Router();
@@ -579,6 +580,75 @@ router.post('/smartpls', requireAuth, upload.single('file'), async (req: AuthReq
     }
 
     res.json({ ok: true, n: hasil.n, variabel: hasil.variabel, lengkap: { angka: hasil.angka, markdown: hasil.markdown, ringkas: hasil.ringkas } });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Olah Data EViews — regresi data panel deterministik (Chow/Hausman/LM/ADF).
+router.post('/eviews', requireAuth, upload.single('file'), async (req: AuthRequest, res) => {
+  try {
+    let csv = (req.body?.csv || '') as string;
+    if (req.file) {
+      const name = (req.file.originalname || '').toLowerCase();
+      if (name.endsWith('.csv')) {
+        csv = req.file.buffer.toString('utf8');
+      } else {
+        const wb = XLSX.read(req.file.buffer, { type: 'buffer' });
+        csv = wb.SheetNames.map((n) => XLSX.utils.sheet_to_csv(wb.Sheets[n])).join('\n').slice(0, 40000);
+      }
+    }
+    if (!csv.trim()) return res.status(400).json({ error: 'Kirim csv (teks) atau upload xlsx/csv' });
+
+    let opsi: any = undefined;
+    if (req.body?.mapping) { try { opsi = JSON.parse(String(req.body.mapping)); } catch { /* abaikan */ } }
+
+    let hasil;
+    try { hasil = analisisEViews(csv, opsi || {}); }
+    catch (e: any) { return res.status(400).json({ error: e.message }); }
+
+    try {
+      await consumeCredits(req.userId!, 'eviews', 'olahdata:eviews');
+    } catch (e: any) {
+      if (e.code === 'INSUFFICIENT_CREDITS') return res.status(402).json({ error: e.message, remaining: e.remaining });
+      throw e;
+    }
+
+    res.json({ ok: true, n: hasil.n, variabel: hasil.variabel, lengkap: { angka: hasil.angka, markdown: hasil.markdown, ringkas: hasil.ringkas } });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Unduh template data Olah Data (.xlsx) — kolom contoh untuk SPSS/SmartPLS/EViews
+// beserta sheet petunjuk. Gratis (tanpa potong kredit).
+router.get('/template-olahdata', requireAuth, async (_req: AuthRequest, res) => {
+  try {
+    const dataHead = ['Responden', 'jenis_kelamin', 'kelas', 'pre', 'post', 'X1', 'X2', 'M', 'Y'];
+    const contoh = [
+      [1, 'L', 'A', 60, 68, 4, 3, 4, 4],
+      [2, 'P', 'B', 55, 62, 3, 4, 3, 4],
+      [3, 'L', 'C', 70, 75, 5, 4, 5, 5],
+      [4, 'P', 'A', 58, 66, 4, 4, 4, 4],
+      [5, 'L', 'B', 62, 70, 4, 3, 4, 5],
+    ];
+    const petunjuk = [
+      ['PETUNJUK PENGISIAN TEMPLATE OLAH DATA'],
+      [''],
+      ['1. Isi sheet "Data" mulai baris ke-2 (jangan ubah nama kolom di baris pertama).'],
+      ['2. Kolom kategorikal (contoh: jenis_kelamin, kelas) dipakai untuk uji beda & chi-square.'],
+      ['3. Kolom pre/post dipakai untuk uji berpasangan (paired t / Wilcoxon).'],
+      ['4. Kolom X1, X2, M, Y dipakai untuk regresi, MRA (moderasi), dan Sobel (mediasi).'],
+      ['5. Untuk SmartPLS, beri nama indikator per konstruk: X1.1, X1.2, M1, Y1, dst.'],
+      ['6. Untuk EViews (data panel), tambahkan kolom entitas (id/perusahaan/daerah) dan tahun.'],
+      ['7. Simpan sebagai .xlsx atau .csv, lalu unggah di menu Olah Data.'],
+      [''],
+      ['Catatan: seluruh angka hasil analisis dihitung deterministik oleh sistem, bukan dikarang AI.'],
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(petunjuk), 'Petunjuk');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([dataHead, ...contoh]), 'Data');
+    const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="template-olah-data.xlsx"');
+    res.send(buf);
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 

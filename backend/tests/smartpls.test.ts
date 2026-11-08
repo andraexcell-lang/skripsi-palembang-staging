@@ -72,6 +72,16 @@ cek('HTMT < 1 untuk pasangan berbeda', h1.variabel.every((a, i) => h1.variabel.s
   const v = h1.angka.diskriminan.htmt[a][b];
   return typeof v === 'number' && v > 0 && v < 1.2;
 })));
+
+const ind = h1.angka.tidakLangsung as any[];
+cek('indirect: 2 jalur mediasi (X1/X2 → M → Y)', ind.length === 2, ind.map((e) => `${e.dari}->${e.lewat}->${e.ke}`));
+cek('indirect: efek = a×b konsisten', ind.every((e) => Math.abs(e.efek - e.a * e.b) < 1e-9), ind.map((e) => ({ efek: e.efek, a: e.a, b: e.b })));
+cek('indirect: VAF ∈ [0,1]', ind.every((e) => e.vaf === null || (e.vaf >= 0 && e.vaf <= 1)), ind.map((e) => e.vaf));
+cek('indirect: t/p terhitung', ind.every((e) => typeof e.t === 'number' && e.p >= 0 && e.p <= 1), ind.map((e) => ({ t: e.t, p: e.p })));
+cek('indirect: CI bootstrap terisi', ind.every((e) => Number.isFinite(e.ciBawah) && Number.isFinite(e.ciAtas)), ind.map((e) => [e.ciBawah, e.ciAtas]));
+cek('markdown memuat Efek Tidak Langsung & VAF', /Efek Tidak Langsung/.test(h1.markdown) && /VAF/.test(h1.markdown));
+cek('SRMR terhitung & wajar (<0,2)', typeof h1.angka.srmr === 'number' && h1.angka.srmr >= 0 && h1.angka.srmr < 0.2, h1.angka.srmr);
+cek('markdown memuat SRMR', /SRMR/.test(h1.markdown));
 cek('DETERMINISTIK: dua jalur identik', h1.markdown === h2.markdown && h1.ringkas === h2.ringkas);
 
 console.log('\n--- ringkas ---\n' + h1.ringkas + '\n');

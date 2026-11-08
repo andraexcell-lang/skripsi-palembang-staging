@@ -236,6 +236,14 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   const [mAlat, setMAlat] = useState('SPSS');
   const [mAlatLain, setMAlatLain] = useState('');
   const mulaiRef = useRef(false);
+  const bab4AutoRef = useRef(false);
+
+  // Antrean tugas (job queue): generate berjalan di latar belakang, UI mem-poll
+  // status {status, progress, label}. Resilien — bila tab ditutup, tugas tetap
+  // jalan dan bisa di-re-attach saat Studio dibuka kembali.
+  const [job, setJob] = useState<any>(null);
+  const [modeAntrean, setModeAntrean] = useState(false);
+  const pollRef = useRef<number | null>(null);
 
   const ROMAWI_HURUF = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
@@ -673,6 +681,44 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [proyek]);
 
+  // Auto-trigger: balik dari Olah Data "Jadikan Data Bab IV" (?bab4auto=1) →
+  // pindah ke Bab IV lalu langsung generate begitu data terpasang.
+  useEffect(() => {
+    if (!proyek || bab4AutoRef.current) return;
+    let auto = false;
+    try { auto = new URLSearchParams(window.location.search).get('bab4auto') === '1'; } catch { /* abaikan */ }
+    if (!auto) return;
+    if (!kesiapan?.siap || loading) return; // tunggu status kesiapan termuat (load() mengisinya)
+    bab4AutoRef.current = true;
+    try { window.history.replaceState({}, '', window.location.pathname); } catch { /* abaikan */ }
+    setActive('bab4');
+    generate(false, undefined, undefined, 'bab4');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proyek, kesiapan]);
+
+  // Re-attach antrean: saat Studio dibuka/di-reload, bila masih ada tugas aktif
+  // untuk proyek ini → tampilkan lagi progres + lanjut polling (resilien).
+  useEffect(() => {
+    let batal = false;
+    (async () => {
+      try {
+        const r = await apiGet(`/api/projects/${id}/jobs?aktif=1`);
+        const j = (r.items || [])[0];
+        if (batal || !j) return;
+        setJob(j);
+        setModeAntrean(true);
+        const b = String(j.tipe || '');
+        if (b.startsWith('bab:')) {
+          const bid = b.slice(4);
+          if (BABS.some((x) => x.id === bid)) setActive(bid);
+        }
+        startPolling(j.id);
+      } catch { /* abaikan */ }
+    })();
+    return () => { batal = true; stopPoll(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
   async function generate(force = false, instruksi?: string, ekstra?: Record<string, unknown>, babAwal?: string) {
     const bab = babAwal || active;
     if (bab === 'pustaka') return;
@@ -716,6 +762,9 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
         setErr('');
         setDlgData(true);
         try { const k = await apiGet(`/api/projects/${id}/bab4/kesiapan`); setKesiapan(k); } catch { /* abaikan */ }
+      } else if (e?.data?.code === 'BAB5_BUTUH_BAB4' || e?.code === 'BAB5_BUTUH_BAB4') {
+        setErr('Bab V memerlukan Bab IV yang sudah digenerate. Selesaikan Bab IV dulu — simpulan bersumber dari temuan Bab IV.');
+        setActive('bab4');
       } else {
         setErr(e.message);
         if (isInsufficientCredits(e)) setNeedsTopup(true);
@@ -723,6 +772,85 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
       chainRef.current = false;
     }
     setLoading(false);
+  }
+
+  /* ---------------- Antrean tugas (job queue): generate latar belakang + polling ---------------- */
+  function stopPoll() {
+    if (pollRef.current !== null) { window.clearInterval(pollRef.current); pollRef.current = null; }
+  }
+
+  // Poll status satu tugas; berhenti otomatis saat selesai/gagal, lalu muat ulang isi.
+  async function cekJob(jobId: string) {
+    try {
+      const r = await apiGet(`/api/projects/${id}/jobs/${jobId}`);
+      const j = r.job;
+      setJob(j);
+      if (!j || j.status === 'selesai' || j.status === 'gagal') {
+        stopPoll();
+        if (j?.status === 'selesai') {
+          await load();
+          window.dispatchEvent(new Event('sp:balance'));
+          setPesan(`${labelBab(String(j.tipe || '').replace('bab:', ''))} selesai digenerate (antrean).`);
+        } else if (j?.status === 'gagal') {
+          setErr(j.error || 'Tugas gagal diproses.');
+        }
+      }
+    } catch {
+      // Jaringan putus sementara → biarkan polling lanjut; tugas tetap jalan di server.
+    }
+  }
+
+  function startPolling(jobId: string) {
+    stopPoll();
+    cekJob(jobId);
+    pollRef.current = window.setInterval(() => { cekJob(jobId); }, 2500);
+  }
+
+  // Kirim tugas bab ke antrean server (bukan stream langsung). Guardrail & dialog
+  // interaktif tetap sama seperti generate(); hasilnya dipoll lewat startPolling().
+  async function generateAntrean(force = false, instruksi?: string, ekstra?: Record<string, unknown>, babAwal?: string) {
+    const bab = babAwal || active;
+    if (bab === 'pustaka') return;
+    if (bab === 'bab4' && kesiapan?.butuhData && !kesiapan?.siap) { setDlgData(true); return; }
+    if (!force && !ekstra && !proyek?.content?.[bab]) {
+      if (bab === 'bab2') { setActive('bab2'); setDlgBagan(true); return; }
+      if (bab === 'bab3') { setActive('bab3'); setDlgMetode(true); return; }
+    }
+    setErr(''); setNeedsTopup(false); setPesan('');
+    try {
+      const r = await apiPost(`/api/projects/${id}/jobs/bab`, {
+        bab, force,
+        studi: bab === 'bab2' ? studi : undefined,
+        instruksi: instruksi || undefined,
+        ...ekstra,
+      });
+      if (r.cached) {
+        setJob(null);
+        setPesan(`${labelBab(bab)} sudah tersedia.`);
+        await load();
+        return;
+      }
+      setJob(r.job || null);
+      if (r.job?.id) startPolling(r.job.id);
+    } catch (e: any) {
+      if (e?.data?.code === 'BAB4_BUTUH_DATA' || e?.code === 'BAB4_BUTUH_DATA') {
+        setErr('');
+        setDlgData(true);
+        try { const k = await apiGet(`/api/projects/${id}/bab4/kesiapan`); setKesiapan(k); } catch { /* abaikan */ }
+      } else if (e?.data?.code === 'BAB5_BUTUH_BAB4' || e?.code === 'BAB5_BUTUH_BAB4') {
+        setErr('Bab V memerlukan Bab IV yang sudah digenerate. Selesaikan Bab IV dulu — simpulan bersumber dari temuan Bab IV.');
+        setActive('bab4');
+      } else {
+        setErr(e.message);
+        if (isInsufficientCredits(e)) setNeedsTopup(true);
+      }
+    }
+  }
+
+  // Tombol utama: pakai antrean bila mode antrean aktif, jika tidak pakai stream.
+  function mulaiGenerate() {
+    if (modeAntrean) generateAntrean();
+    else generate();
   }
 
   /* ---------------- Konfirmasi dialog Bagan Kerangka Berpikir (Bab II) ---------------- */
@@ -768,6 +896,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   function tulisUlang() {
     if (loading || active === 'pustaka' || !text) return;
     if (bab4ButuhData) { setDlgData(true); return; }
+    if (bab5ButuhBab4) { setErr('Bab V memerlukan Bab IV yang sudah digenerate.'); setActive('bab4'); return; }
     const a = labelBab(active) || 'bab ini';
     const i = window.prompt(
       `Tulis ulang ${a} — apa yang perlu diperbaiki? Contoh: "fokuskan pada UMKM kuliner di Surabaya, jangan bahas regulasi" atau "perbanyak data statistik, kurangi teori". Kosongkan bila ingin ditulis ulang biasa tanpa arahan khusus.`,
@@ -985,19 +1114,25 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     setDataLoading(false);
   }
 
-  function downloadRis() {
-    apiGet(`/api/projects/${id}/references`).then((r: any) => {
-      const ris = (r.items || []).map((x: any) => {
-        const aus = String(x.authors || '').split(';').map((a: string) => `AU  - ${a.trim()}`).join('\n');
-        return `TY  - JOUR\n${aus}\nPY  - ${x.year || ''}\nTI  - ${x.title || ''}\nDO  - ${x.doi || ''}\nUR  - ${x.url || ''}\nER  - `;
-      }).join('\n\n');
-      const blob = new Blob([ris], { type: 'application/x-research-info-systems' });
+  async function downloadRis() {
+    try {
+      const { supabase } = await import('@/lib/supabase');
+      const { data } = await supabase.auth.getSession();
+      const t = data.session?.access_token || '';
+      const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+      const res = await fetch(`${API}/api/projects/${id}/references/ris`, { headers: t ? { Authorization: `Bearer ${t}` } : {} });
+      if (!res.ok) {
+        let msg = 'Gagal mengunduh RIS';
+        try { msg = (await res.json()).error || msg; } catch { /* abaikan */ }
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = 'daftar-pustaka.ris';
       a.click();
       URL.revokeObjectURL(a.href);
-    }).catch((e: any) => setErr(e.message));
+    } catch (e: any) { setErr(e.message); }
   }
 
   async function downloadWord() {
@@ -1043,6 +1178,10 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   const dataBab4Ada = Boolean(proyek?.content?.dataBab4);
   // Guardrail Bab IV: generate ditahan sampai ada data (kecuali tahap proposal)
   const bab4ButuhData = active === 'bab4' && kesiapan?.butuhData === true && !kesiapan?.siap;
+  // Guardrail Bab V: generate ditahan sampai Bab IV sudah ada (simpulan dari temuan)
+  const bab5ButuhBab4 = active === 'bab5' && !String(proyek?.content?.bab4 || '').trim();
+  // Ada tugas antrean yang sedang berjalan/menunggu untuk proyek ini.
+  const jobAktif = !!job && (job.status === 'menunggu' || job.status === 'berjalan');
   // Guardrail Bab IV: framing per metode — kualitatif pakai transkrip/analisis (dataBab4); kuantitatif pakai angka SPSS.
   const bab4Metode: 'kualitatif' | 'campuran' | 'kuantitatif' = (kesiapan?.metode as any) || 'kuantitatif';
   const bab4Kualitatif = bab4Metode === 'kualitatif';
@@ -1239,6 +1378,20 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
         <div className="mx-auto w-full max-w-3xl space-y-4 p-4 lg:p-8">
           {err && <p className="text-sm text-accent-red">{err}</p>}
           {pesan && <p className="text-sm text-emerald-600 dark:text-emerald-400">{pesan}</p>}
+          {job && (job.status === 'menunggu' || job.status === 'berjalan') && (
+            <div className="rounded-lg border border-brand-primary/30 bg-brand-primary/5 p-3 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-text-primary">
+                  {job.status === 'menunggu' ? 'Menunggu antrean…' : 'Memproses di latar belakang…'}
+                </span>
+                <span className="text-xs tabular-nums text-text-muted">{Math.max(0, Math.min(100, Math.round(job.progress || 0)))}%</span>
+              </div>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-bg-surface-hover" role="progressbar" aria-valuenow={Math.round(job.progress || 0)} aria-valuemin={0} aria-valuemax={100}>
+                <div className="h-full rounded-full bg-brand-primary transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${Math.max(0, Math.min(100, Math.round(job.progress || 0)))}%` }} />
+              </div>
+              <p className="mt-1.5 text-[11px] text-text-muted">{job.label || 'Memproses...'} — tugas tetap berjalan walau tab ditutup; buka lagi nanti untuk memantau.</p>
+            </div>
+          )}
         {needsTopup && (
           <div className="bg-accent-red/10 border border-accent-red/30 rounded-lg p-4 text-sm text-text-primary flex items-center justify-between gap-3">
             <span>Kredit habis. Top-up untuk lanjut generate.</span>
@@ -1439,14 +1592,23 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                       : <>Sumber data Bab IV sudah terpasang ({kesiapan?.jenis || 'data'}). Siap digenerate.</>}
                   </p>
                 )}
+                {bab5ButuhBab4 && (
+                  <p className="max-w-xl text-xs text-text-muted">
+                    Bab V (Penutup) memerlukan <button onClick={() => setActive('bab4')} className="font-bold text-brand-primary underline">Bab IV</button> yang sudah digenerate — simpulan dan saran bersumber dari temuan Bab IV.
+                  </p>
+                )}
                 {bab4ButuhData && (
                   <button onClick={() => setDlgData(true)} className="inline-flex items-center gap-2 rounded-lg border border-brand-primary px-5 py-2.5 text-sm font-bold text-brand-primary">
                     {bab4JudulData}
                   </button>
                 )}
-                <button onClick={() => generate()} disabled={loading || bab4ButuhData} title={bab4ButuhData ? 'Bab IV butuh data dulu' : undefined} className="inline-flex items-center gap-2 rounded-lg bg-brand-primary px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">
+                <label className="inline-flex items-center gap-2 text-xs text-text-muted">
+                  <input type="checkbox" checked={modeAntrean} onChange={(e) => setModeAntrean(e.target.checked)} className="accent-brand-primary" />
+                  Proses di latar belakang (antrean) — tetap jalan walau tab ditutup
+                </label>
+                <button onClick={mulaiGenerate} disabled={loading || jobAktif || bab4ButuhData || bab5ButuhBab4} title={bab4ButuhData ? 'Bab IV butuh data dulu' : bab5ButuhBab4 ? 'Bab V butuh Bab IV dulu' : undefined} className="inline-flex items-center gap-2 rounded-lg bg-brand-primary px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">
                   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-4" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" /></svg>
-                  {loading ? 'Menggenerate...' : 'Mulai Generate'}
+                  {jobAktif ? 'Diproses di antrean...' : loading ? 'Menggenerate...' : 'Mulai Generate'}
                 </button>
               </>
             ) : (

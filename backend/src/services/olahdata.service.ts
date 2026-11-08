@@ -45,6 +45,44 @@ export function parseTabel(teks: string): { header: string[]; kolom: Kolom[]; n:
   return { header, kolom, n: barisOk.length };
 }
 
+export interface KolomTeks { nama: string; data: string[]; }
+
+/** Tabel lengkap: kolom numerik + kolom kategorikal (untuk uji beda/chi-square). */
+export interface TabelPenuh {
+  header: string[];
+  numerik: Kolom[];
+  kategorikal: KolomTeks[];
+  n: number;
+}
+
+/** Parse CSV/TSV menjadi kolom numerik & kategorikal yang barisnya selaras. */
+export function parseTabelPenuh(teks: string): TabelPenuh {
+  const baris = String(teks || '').replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (baris.length < 2) return { header: [], numerik: [], kategorikal: [], n: 0 };
+  const hitung = (s: string, c: string) => s.split(c).length - 1;
+  const delim = hitung(baris[0], ';') > hitung(baris[0], ',') ? ';' : hitung(baris[0], '\t') > hitung(baris[0], ',') ? '\t' : ',';
+  const pisah = (l: string) => l.split(delim).map((v) => v.trim().replace(/^"|"$/g, ''));
+  const header = pisah(baris[0]);
+  const raw = baris.slice(1).map(pisah);
+  const isNum = (j: number) => {
+    const ok = raw.filter((r) => Number.isFinite(numOf(r[j]))).length;
+    return raw.length > 0 && ok / raw.length >= 0.9;
+  };
+  const isKat = (j: number) => {
+    const ok = raw.filter((r) => String(r[j] ?? '').trim() !== '').length;
+    return !isNum(j) && raw.length > 0 && ok / raw.length >= 0.9;
+  };
+  const idxNum = header.map((_, j) => j).filter(isNum);
+  const idxKat = header.map((_, j) => j).filter(isKat);
+  const rowsOk = raw.filter((r) => idxNum.every((j) => Number.isFinite(numOf(r[j]))));
+  return {
+    header,
+    numerik: idxNum.map((j) => ({ nama: header[j], data: rowsOk.map((r) => numOf(r[j])) })),
+    kategorikal: idxKat.map((j) => ({ nama: header[j], data: rowsOk.map((r) => String(r[j] ?? '').trim()) })),
+    n: rowsOk.length,
+  };
+}
+
 /** Deteksi pengelompokan variabel dari nama kolom (X1, X2, M, Z, Y ...). */
 export function deteksiVariabel(kolom: Kolom[]): Record<string, string[]> {
   const grup: Record<string, string[]> = {};

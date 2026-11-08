@@ -20,6 +20,7 @@ export const FEATURE_COSTS: Record<string, number> = {
   sidang_30: 25,
   spss: 3,
   smartpls: 5,
+  eviews: 5,
   transkripsi: 1,
   kualitatif: 1,
   dokumen: 1,

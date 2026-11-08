@@ -1,7 +1,7 @@
 # SPESIFIKASI — Guardrail Bab IV (gap #5) & Modul “Olah Data SPSS” minimal
 
 > **Proyek:** `Skripsi-Palembang-Staging` (`E:\Proyek Bawaan\Skripsi-Palembang-Staging`)
-> **Tanggal:** 8 November 2026 · **Status:** DIIMPLEMENTASIKAN (Guardrail Bab IV sadar-metode · Olah Data SPSS & SmartPLS deterministik · uji otomatis `npm test`/`npm run test:api`)
+> **Tanggal:** 9 November 2026 · **Status:** DIIMPLEMENTASIKAN (Guardrail Bab IV/V sadar-metode · auto-trigger Bab IV · Olah Data SPSS/SmartPLS/EViews deterministik · SPSS Lanjutan · SmartPLS VAF/SRMR · ekspor RIS · template `.xlsx` · job queue + polling · uji otomatis `npm test`/`npm run test:api`)
 > **Rujukan paritas:** `E:\MANTRA CLONE\mantra-clone\docs\PIPELINE-MANTRA-RISET-LIVE.md` §5, §6, §10.5, §12
 > **Titik-pulang:** `E:\Backup Skripsi Staging\2026-11-08_2301` (kata kunci: `KEMBALIKAN KE BACKUP`)
 
@@ -237,3 +237,60 @@ Prinsip “no data → no Bab IV” berlaku untuk **semua** metode, tetapi frami
 - `npm test` → **28/28 assertion LULUS** (statistik + SmartPLS, termasuk uji determinisme: dua pemanggilan menghasilkan markdown identik).
 - `npm run test:api` → **SPSS + guardrail 3 metode + SmartPLS LULUS**.
 - UI: panel/dialog Bab IV kualitatif (Studio) & halaman Olah Data SmartPLS (unggah → jalankan → `MdView` → Jadikan Data Bab IV) terverifikasi pada proyek uji sementara, lalu dihapus.
+
+---
+
+## Bagian 6 — IMPLEMENTASI LANJUTAN (9 November 2026)
+
+Empat alur ditambahkan di atas fondasi Bagian 1–5. Semua tetap **deterministik** (dihitung murni TypeScript, bukan `aiGenerate`), **tanpa dependensi baru**, dan menjaga prinsip **“no data → no Bab IV”** dengan framing per metode.
+
+### 6.1 Guardrail Bab V + auto-trigger Bab IV
+- **Guardrail Bab V**: Bab V (Penutup) memerlukan `content.bab4` yang **tidak kosong** — simpulan/saran bersumber dari temuan Bab IV. Bila belum ada, server menolak `422 { error, code:'BAB5_BUTUH_BAB4' }` (juga via SSE `error`), **sebelum** potong kredit.
+- Helper baru di `projects.routes.ts`: `babButuhBab4()`, `galatButuhBab5()`, `galatSebelumGenerate(id, p, bab)` — dipakai seragam di **semua** titik generate (bab, sub-bab, stream, & antrean). `GET /:id/bab4/kesiapan` kini menyertakan `bab4Ada`.
+- Bab IV/V otomatis **dilewati/dikunci** bila `tahap` diawali `proposal`.
+- **Auto-trigger setelah “Jadikan Data Bab IV”**: halaman Olah Data mengarahkan ke Studio dengan `?bab4auto=1`; Studio menunggu `kesiapan.siap` lalu langsung men-generate Bab IV (lalu membersihkan query).
+- Frontend Studio menangani error `BAB5_BUTUH_BAB4` (pesan + arah pindah ke Bab IV). Uji: `tests/api-guardrail-metode.mjs` diperluas (Bab V + proposal).
+
+### 6.2 Olah Data **EViews** (data panel) deterministik + ekspor RIS
+- Primitif baru di `lib/statistik.ts`: `gammaP`, `chi2Cdf`.
+- Service baru `backend/src/services/eviews.service.ts` (`analisisEViews`) — regresi data panel:
+  - **Pemilihan model**: uji **Chow** (pooled vs fixed), **Hausman** (fixed vs random), **LM Breusch–Pagan** (pooled vs random).
+  - Estimasi **Pooled**, **Fixed Effects**, **Random Effects**; uji **ADF–Fisher** (stasioneritas panel), ringkasan koefisien/t/p, R².
+  - Markdown & interpretasi dirangkai deterministik.
+- Endpoint:
+  - `POST /api/projects/:id/olah-data/eviews` (+ `/eviews/terapkan`), biaya `eviews` = 5 kredit.
+  - `POST /api/files/eviews` (kompatibilitas, balikan `lengkap: { angka, markdown, ringkas }`).
+  - `GET /api/projects/:id/references/ris` — unduh Daftar Pustaka `.ris` siap impor ke Mendeley/Zotero.
+- Frontend: kartu **Olah Data EViews** di `/dashboard/olah-data`; tombol unduh RIS Studio memakai endpoint server.
+- Uji: `tests/eviews.test.ts` + `tests/api-eviews.mjs`.
+
+### 6.3 SPSS Lanjutan, SmartPLS VAF/SRMR, template & pemetaan variabel
+- **SPSS Lanjutan** (`backend/src/services/spsslanjutan.service.ts`, `analisisSPSSLanjutan`) — 7 mode deterministik:
+  `korelasi | uji-beda | uji-berpasangan | chi-square | mra | sobel | deskriptif`.
+  - Primitif baru di `lib/statistik.ts`: `leveneTest`, `anovaOneWay`, `tTestIndependent`, `mannWhitney`, `kruskalWallis`, `tTestPaired`, `wilcoxonPaired`, `chiSquareTest`, `sobelTest`, `mra`.
+  - `uji-beda`: Levene + (t independen/Welch + Mann–Whitney untuk 2 grup) atau (ANOVA + Kruskal–Wallis untuk ≥3 grup).
+  - `chi-square`: tabel kontingensi + Cramér's V. `mra`: interaksi X×M + uji *R² change* (F change). `sobel`: efek tidak langsung a×b + VAF.
+  - `olahdata.service.ts` diperluas: `parseTabelPenuh`/`TabelPenuh` (kolom numerik & kategorikal) untuk preview pemetaan.
+- **SmartPLS VAF/SRMR** (`smartpls.service.ts`): efek tidak langsung X→M→Y (produk a×b dengan **CI persentil bootstrap** deterministik), **VAF**, **SRMR** (kecocokan model), plus markdown/interpretasi/ringkas.
+- Endpoint:
+  - `POST /:id/olah-data/preview` — daftar kolom (numerik/kategorikal) tanpa potong kredit → UI pemetaan variabel.
+  - `POST /:id/olah-data/spss/lanjutan` (+ `/terapkan`) — biaya mengikuti fitur `spss` (3 kredit).
+  - `GET /api/files/template-olahdata` — unduh template `.xlsx` (sheet **Petunjuk** + **Data** contoh), gratis.
+- Frontend `/dashboard/olah-data`: kartu **SPSS Lanjutan** dengan pemilih mode, input pemetaan variabel dinamis per mode, tombol **Muat Kolom** (preview) & **Unduh Template .xlsx**.
+- Uji: `tests/spsslanjutan.test.ts`, `tests/smartpls.test.ts` (VAF/SRMR), `tests/api-spsslanjutan.mjs`.
+
+### 6.4 Job queue + polling/resilience
+- Service baru `backend/src/services/jobqueue.service.ts` — antrean **in-memory** (tanpa Redis agar tetap jalan di staging): konkurensi `JOB_CONKURENSI` (default 2), TTL hasil `JOB_TTL_MS` (default 30 menit), API `antreJob`/`ambilJob`/`daftarJob`/`statistikJob`.
+- Endpoint:
+  - `POST /:id/jobs/bab` — antre generate bab (guardrail + kredit + **dedup** tugas aktif per proyek+bab + jalur cached). Balikan `202 { job }` atau `cached`.
+  - `GET /:id/jobs` (`?aktif=1`) — daftar tugas (untuk re-attach setelah reload).
+  - `GET /:id/jobs/:jobId` — status satu tugas.
+- **Kontrak status konsisten** `{ status: 'menunggu'|'berjalan'|'selesai'|'gagal', progress (0–100), label }` — memudahkan penggantian ke bullmq/ioredis kelak tanpa mengubah UI.
+- **Resilience**: tugas berjalan di latar belakang sehingga tetap lanjut walau tab ditutup; saat Studio dibuka lagi, ia **re-attach** lewat `GET /:id/jobs?aktif=1` dan melanjutkan polling (interval 2,5 dtk). UI menampilkan **banner progres** `{status, progress, label}` + toggle **“Proses di latar belakang (antrean)”**.
+- Uji: `tests/jobqueue.test.ts` (status sukses/gagal, filter, konkurensi), `tests/api-jobs.mjs` (kontrak + guardrail sebelum antre).
+
+### 6.5 Verifikasi sesi ini
+- `npx tsc --noEmit` **backend & frontend** → **EXIT 0**.
+- `npm test` → **LULUS** (statistik, SmartPLS, EViews, SPSS Lanjutan, job queue; termasuk uji determinisme).
+- `npm run test:api` → **LULUS** (Olah Data, guardrail metode, SmartPLS, EViews/RIS, SPSS Lanjutan/RIS, Job Queue).
+- Semua uji integrasi memakai proyek sementara lalu dihapus; tidak ada Bab IV nyata yang dibuat pada proyek Gorontalo.

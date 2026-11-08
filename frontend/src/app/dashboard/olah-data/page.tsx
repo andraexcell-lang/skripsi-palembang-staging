@@ -4,6 +4,7 @@ import { aiGenerate, apiGet, apiPost, isInsufficientCredits } from "@/lib/api";
 import CreditBadge from "@/components/CreditBadge";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import Link from "next/link";
 
@@ -31,6 +32,16 @@ const TOOLS = [
     icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>,
   },
   {
+    id: "spss-lanjutan",
+    judul: "SPSS Lanjutan",
+    tag: "KUANTITATIF",
+    harga: "3 kredit",
+    desc: "Uji lanjutan deterministik: korelasi, uji beda (t/ANOVA/Mann-Whitney/Kruskal-Wallis), berpasangan (paired t/Wilcoxon), chi-square + Cramér's V, MRA (moderasi), dan Sobel (mediasi + VAF).",
+    contoh: "Contoh data CSV:\nResponden, jenis_kelamin, kelas, pre, post, X1, M, Y\n1, L, A, 60, 68, 4, 4, 5\n2, P, B, 55, 63, 3, 3, 4",
+    hasil: "Output Bab IV:",
+    icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 3v18h18"></path><path d="M7 16l3-6 3 4 4-8"></path><circle cx="17" cy="6" r="1.6"></circle></svg>,
+  },
+  {
     id: "smartpls",
     judul: "Olah Data SmartPLS",
     tag: "KUANTITATIF",
@@ -39,6 +50,16 @@ const TOOLS = [
     contoh: "Contoh data CSV (kolom indikator per konstruk):\nNo, X1.1, X1.2, X2.1, X2.2, M1, M2, Y1, Y2\n1, 4, 5, 3, 4, 4, 4, 5, 4\n2, 3, 4, 4, 3, 3, 4, 4, 3",
     hasil: "Output Bab IV:",
     icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>,
+  },
+  {
+    id: "eviews",
+    judul: "Olah Data EViews",
+    tag: "KUANTITATIF",
+    harga: "5 kredit",
+    desc: "Regresi data panel: uji Chow, Hausman, LM Breusch–Pagan, akar unit panel (ADF-Fisher), lalu estimasi model terpilih — deterministik.",
+    contoh: "Contoh data panel CSV:\nid, tahun, X1, X2, Y\nA, 2022, 4, 5, 4\nA, 2023, 5, 4, 5\nB, 2022, 3, 3, 4\nB, 2023, 4, 4, 5",
+    hasil: "Output Bab IV:",
+    icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 3v18h18"></path><path d="M7 15l4-5 3 3 4-6"></path></svg>,
   },
   {
     id: "kualitatif",
@@ -70,6 +91,17 @@ const TOOLS = [
     hasil: "Hasil Analisis Visual:",
     icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>,
   },
+];
+
+// Mode untuk "SPSS Lanjutan" — tiap mode punya kebutuhan variabel berbeda.
+const MODE_LANJUTAN: { id: string; label: string; butuh: string[] }[] = [
+  { id: "korelasi", label: "Korelasi Pearson (matriks + signifikansi)", butuh: ["korelasi"] },
+  { id: "uji-beda", label: "Uji Beda (t/ANOVA + Mann-Whitney/Kruskal-Wallis)", butuh: ["grup"] },
+  { id: "uji-berpasangan", label: "Uji Berpasangan (paired t / Wilcoxon)", butuh: ["pre", "post"] },
+  { id: "chi-square", label: "Chi-square + Cramér's V (kategorikal)", butuh: ["baris", "kolom"] },
+  { id: "mra", label: "MRA - Moderated Regression (moderasi)", butuh: ["x", "m", "y"] },
+  { id: "sobel", label: "Sobel - Mediasi + VAF", butuh: ["x", "m", "y"] },
+  { id: "deskriptif", label: "Statistik Deskriptif", butuh: [] },
 ];
 
 /* Renderer Markdown ringan (tanpa dependensi): heading, tabel, daftar, kutipan, paragraf. */
@@ -126,6 +158,7 @@ function MdView({ md }: { md: string }) {
 }
 
 export default function OlahDataPage() {
+  const router = useRouter();
   const [selectedTool, setSelectedTool] = useState<string | null>(null);
   const [dataInput, setDataInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -138,6 +171,11 @@ export default function OlahDataPage() {
   const [proyekId, setProyekId] = useState("");
   const [terapkanLoading, setTerapkanLoading] = useState(false);
   const [terapkanMsg, setTerapkanMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // SPSS Lanjutan: mode + pemetaan variabel + preview kolom
+  const [lanjutanMode, setLanjutanMode] = useState("korelasi");
+  const [lanMode, setLanMode] = useState<Record<string, string>>({});
+  const [preview, setPreview] = useState<{ numerik: string[]; kategorikal: string[]; n: number } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
 
   useEffect(() => {
     apiGet("/api/projects").then((r: any) => {
@@ -152,17 +190,69 @@ export default function OlahDataPage() {
     setTerapkanLoading(true);
     setTerapkanMsg(null);
     try {
-      const alat = selectedTool === "smartpls" ? "smartpls" : "spss";
+      const alat = selectedTool === "smartpls" ? "smartpls" : selectedTool === "eviews" ? "eviews" : selectedTool === "spss-lanjutan" ? "spss/lanjutan" : "spss";
       const r = await apiPost(`/api/projects/${proyekId}/olah-data/${alat}/terapkan`, { hasil: lengkap });
-      setTerapkanMsg({ ok: true, text: `Tersimpan. Bab IV proyek terpilih kini memakai hasil ini.${r.ringkas ? ` (${r.ringkas})` : ''}` });
+      setTerapkanMsg({ ok: true, text: `Tersimpan${r.ringkas ? ` (${r.ringkas})` : ''}. Membuka studio untuk generate Bab IV…` });
+      // Auto-trigger: buka studio dengan ?bab4auto=1 → Bab IV langsung digenerate
+      router.push(`/dashboard/studio/${proyekId}?bab4auto=1`);
     } catch (e: any) {
       setTerapkanMsg({ ok: false, text: e.message });
     }
     setTerapkanLoading(false);
   };
 
-  const alatDeterministik = selectedTool === "spss" || selectedTool === "smartpls";
+  const alatDeterministik = selectedTool === "spss" || selectedTool === "spss-lanjutan" || selectedTool === "smartpls" || selectedTool === "eviews";
   const isFormValid = dataInput.trim().length > 0 || (alatDeterministik && !!spssFile);
+
+  // Susun opsi untuk endpoint SPSS Lanjutan dari pemetaan variabel.
+  const opsiLanjutan = () => {
+    const o: any = { mode: lanjutanMode };
+    const pisah = (s?: string) => String(s || "").split(",").map((x) => x.trim()).filter(Boolean);
+    if (lanjutanMode === "korelasi") { const v = pisah(lanMode.korelasi); if (v.length) o.korelasi = v; }
+    if (lanjutanMode === "uji-beda") { o.grup = (lanMode.grup || "").trim(); const v = pisah(lanMode.variabel); if (v.length) o.variabel = v; }
+    if (lanjutanMode === "uji-berpasangan") { o.pre = (lanMode.pre || "").trim(); o.post = (lanMode.post || "").trim(); }
+    if (lanjutanMode === "chi-square") { o.baris = (lanMode.baris || "").trim(); o.kolom = (lanMode.kolom || "").trim(); }
+    if (lanjutanMode === "mra" || lanjutanMode === "sobel") { o.x = (lanMode.x || "").trim(); o.m = (lanMode.m || "").trim(); o.y = (lanMode.y || "").trim(); }
+    return o;
+  };
+
+  async function muatPreview() {
+    if (!proyekId) { setHasil("Error: pilih proyek dulu untuk memuat kolom."); return; }
+    if (!spssFile && !dataInput.trim()) { setHasil("Error: tempel data CSV atau unggah file dulu."); return; }
+    setPreviewLoading(true);
+    try {
+      const { supabase } = await import('@/lib/supabase');
+      const { data: sess } = await supabase.auth.getSession();
+      const token = sess.session?.access_token || '';
+      const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+      const fd = new FormData();
+      if (spssFile) fd.append('file', spssFile); else fd.append('csv', dataInput.trim());
+      const res = await fetch(`${API}/api/projects/${proyekId}/olah-data/preview`, {
+        method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {}, body: fd,
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || 'Gagal memuat kolom');
+      setPreview({ numerik: j.numerik || [], kategorikal: j.kategorikal || [], n: j.n || 0 });
+    } catch (e: any) { setHasil("Error: " + e.message); }
+    setPreviewLoading(false);
+  }
+
+  async function downloadTemplate() {
+    try {
+      const { supabase } = await import('@/lib/supabase');
+      const { data: sess } = await supabase.auth.getSession();
+      const token = sess.session?.access_token || '';
+      const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+      const res = await fetch(`${API}/api/files/template-olahdata`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      if (!res.ok) { let m = 'Gagal mengunduh template'; try { m = (await res.json()).error || m; } catch { /* abaikan */ } throw new Error(m); }
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'template-olah-data.xlsx';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (e: any) { setHasil("Error: " + e.message); }
+  }
 
   const handleOlah = async () => {
     if (!isFormValid) return;
@@ -173,13 +263,23 @@ export default function OlahDataPage() {
     setTerapkanMsg(null);
     setNeedsTopup(false);
 
-    if (selectedTool === "spss" || selectedTool === "smartpls") {
-      const alat = selectedTool;
+    if (selectedTool === "spss" || selectedTool === "spss-lanjutan" || selectedTool === "smartpls" || selectedTool === "eviews") {
+      const alat = selectedTool === "spss-lanjutan" ? "spss/lanjutan" : selectedTool;
       const csvTeks = dataInput.trim();
       if (!spssFile && !csvTeks) {
         setHasil("Error: unggah file .xlsx/.csv atau tempel data CSV dulu.");
         setLoading(false);
         return;
+      }
+      // Validasi kebutuhan variabel SPSS Lanjutan sebelum memanggil server.
+      if (selectedTool === "spss-lanjutan") {
+        const butuh = MODE_LANJUTAN.find((m) => m.id === lanjutanMode)?.butuh || [];
+        const kosong = butuh.filter((b) => !String(lanMode[b] || "").trim());
+        if (kosong.length) {
+          setHasil(`Error: lengkapi variabel untuk mode ini (${kosong.join(", ")}). Klik "Muat Kolom" untuk melihat nama kolom.`);
+          setLoading(false);
+          return;
+        }
       }
       try {
         const { supabase } = await import('@/lib/supabase');
@@ -195,24 +295,33 @@ export default function OlahDataPage() {
         }
         const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
         // Bila ada proyek terpilih: pakai endpoint proyek agar bisa langsung "Jadikan Data Bab IV".
-        const lewatProyek = !!proyekId;
+        // SPSS Lanjutan selalu butuh proyek (endpoint hanya di bawah /projects/:id).
+        const lewatProyek = !!proyekId || selectedTool === "spss-lanjutan";
+        if (selectedTool === "spss-lanjutan" && !proyekId) {
+          setHasil("Error: SPSS Lanjutan butuh proyek tujuan. Buat/pilih proyek dulu.");
+          setLoading(false);
+          return;
+        }
         const url = lewatProyek ? `${API}/api/projects/${proyekId}/olah-data/${alat}` : `${API}/api/files/${alat}`;
         let res: Response;
         if (spssFile) {
           const fd = new FormData();
           fd.append('file', spssFile);
+          if (selectedTool === "spss-lanjutan") fd.append('opsi', JSON.stringify(opsiLanjutan()));
           res = await fetch(url, { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {}, body: fd });
         } else {
+          const body: any = { csv: csvTeks };
+          if (selectedTool === "spss-lanjutan") body.mapping = JSON.stringify(opsiLanjutan());
           res = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-            body: JSON.stringify({ csv: csvTeks }),
+            body: JSON.stringify(body),
           });
         }
         const json = await res.json().catch(() => ({}));
         if (!res.ok) {
           if (res.status === 402) setNeedsTopup(true);
-          throw new Error(json.error || `Gagal olah ${alat === 'smartpls' ? 'SmartPLS' : 'SPSS'}`);
+          throw new Error(json.error || `Gagal olah ${alat.startsWith('smartpls') ? 'SmartPLS' : alat.startsWith('eviews') ? 'EViews' : 'SPSS'}`);
         }
         // Normalisasi dua bentuk respons → hasil (angka + markdown + ringkas):
         // - /files/{alat}  → { lengkap: { angka, markdown, ringkas } }
@@ -329,8 +438,99 @@ export default function OlahDataPage() {
               ></textarea>
               {alatDeterministik && (
                 <div className="mb-4">
-                  <label className="block text-xs font-bold text-text-primary mb-2">Atau upload file (xlsx/csv, maks 10 MB, {selectedTool === 'smartpls' ? '5' : '3'} kredit)</label>
+                  <label className="block text-xs font-bold text-text-primary mb-2">Atau upload file (xlsx/csv, maks 10 MB, {selectedTool === 'spss' || selectedTool === 'spss-lanjutan' ? '3' : '5'} kredit)</label>
                   <input type="file" accept=".xlsx,.xls,.csv" onChange={(e) => setSpssFile(e.target.files?.[0] || null)} className="text-xs text-text-secondary" />
+                </div>
+              )}
+
+              {selectedTool === "spss-lanjutan" && (
+                <div className="mb-4 space-y-3 rounded-lg border border-border-subtle bg-bg-base p-4">
+                  <div className="flex flex-wrap items-end gap-2">
+                    <div className="flex-1 min-w-[240px]">
+                      <label className="block text-xs font-bold text-text-primary mb-1">Mode Analisis</label>
+                      <select
+                        value={lanjutanMode}
+                        onChange={(e) => { setLanjutanMode(e.target.value); setTerapkanMsg(null); }}
+                        className="w-full rounded-lg border border-border-strong bg-bg-surface px-3 py-2 text-xs text-text-primary"
+                      >
+                        {MODE_LANJUTAN.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                      </select>
+                    </div>
+                    <button onClick={muatPreview} disabled={previewLoading} className="rounded-lg border border-brand-primary px-4 py-2 text-xs font-bold text-brand-primary disabled:opacity-50">
+                      {previewLoading ? "Memuat..." : "Muat Kolom"}
+                    </button>
+                    <button onClick={downloadTemplate} className="rounded-lg border border-border-strong px-4 py-2 text-xs font-bold text-text-secondary">
+                      Unduh Template .xlsx
+                    </button>
+                  </div>
+
+                  {preview && (
+                    <p className="text-[11px] leading-relaxed text-text-muted">
+                      {preview.n} baris · <span className="font-semibold text-text-secondary">Angka:</span> {preview.numerik.join(", ") || "—"} · <span className="font-semibold text-text-secondary">Kategori:</span> {preview.kategorikal.join(", ") || "—"}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap gap-3">
+                    {lanjutanMode === "korelasi" && (
+                      <div>
+                        <label className="block text-xs font-bold text-text-primary mb-1">Variabel (opsional, pisah koma)</label>
+                        <input value={lanMode.korelasi || ""} onChange={(e) => setLanMode({ ...lanMode, korelasi: e.target.value })} placeholder={preview?.numerik.join(", ") || "X1, X2, Y"} className="w-64 rounded-lg border border-border-strong bg-bg-surface px-3 py-2 text-xs text-text-primary" />
+                        <p className="mt-1 text-[10px] text-text-muted">Kosongkan untuk memakai semua kolom angka.</p>
+                      </div>
+                    )}
+                    {lanjutanMode === "uji-beda" && (
+                      <>
+                        <div>
+                          <label className="block text-xs font-bold text-text-primary mb-1">Kolom Kelompok *</label>
+                          <input value={lanMode.grup || ""} onChange={(e) => setLanMode({ ...lanMode, grup: e.target.value })} placeholder={preview?.kategorikal.join(", ") || "jenis_kelamin"} className="w-48 rounded-lg border border-border-strong bg-bg-surface px-3 py-2 text-xs text-text-primary" />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-text-primary mb-1">Variabel diuji (opsional, pisah koma)</label>
+                          <input value={lanMode.variabel || ""} onChange={(e) => setLanMode({ ...lanMode, variabel: e.target.value })} placeholder={preview?.numerik.join(", ") || "X, Y"} className="w-64 rounded-lg border border-border-strong bg-bg-surface px-3 py-2 text-xs text-text-primary" />
+                        </div>
+                      </>
+                    )}
+                    {lanjutanMode === "uji-berpasangan" && (
+                      <>
+                        <div>
+                          <label className="block text-xs font-bold text-text-primary mb-1">Sebelum (pre) *</label>
+                          <input value={lanMode.pre || ""} onChange={(e) => setLanMode({ ...lanMode, pre: e.target.value })} placeholder="pre" className="w-40 rounded-lg border border-border-strong bg-bg-surface px-3 py-2 text-xs text-text-primary" />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-text-primary mb-1">Sesudah (post) *</label>
+                          <input value={lanMode.post || ""} onChange={(e) => setLanMode({ ...lanMode, post: e.target.value })} placeholder="post" className="w-40 rounded-lg border border-border-strong bg-bg-surface px-3 py-2 text-xs text-text-primary" />
+                        </div>
+                      </>
+                    )}
+                    {lanjutanMode === "chi-square" && (
+                      <>
+                        <div>
+                          <label className="block text-xs font-bold text-text-primary mb-1">Baris (kategorikal) *</label>
+                          <input value={lanMode.baris || ""} onChange={(e) => setLanMode({ ...lanMode, baris: e.target.value })} placeholder={preview?.kategorikal.join(", ") || "jenis_kelamin"} className="w-48 rounded-lg border border-border-strong bg-bg-surface px-3 py-2 text-xs text-text-primary" />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-text-primary mb-1">Kolom (kategorikal) *</label>
+                          <input value={lanMode.kolom || ""} onChange={(e) => setLanMode({ ...lanMode, kolom: e.target.value })} placeholder={preview?.kategorikal.slice(1).join(", ") || "kelas"} className="w-48 rounded-lg border border-border-strong bg-bg-surface px-3 py-2 text-xs text-text-primary" />
+                        </div>
+                      </>
+                    )}
+                    {(lanjutanMode === "mra" || lanjutanMode === "sobel") && (
+                      <>
+                        <div>
+                          <label className="block text-xs font-bold text-text-primary mb-1">X (bebas/prediktor) *</label>
+                          <input value={lanMode.x || ""} onChange={(e) => setLanMode({ ...lanMode, x: e.target.value })} placeholder="X1" className="w-36 rounded-lg border border-border-strong bg-bg-surface px-3 py-2 text-xs text-text-primary" />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-text-primary mb-1">M ({lanjutanMode === "mra" ? "moderator" : "mediator"}) *</label>
+                          <input value={lanMode.m || ""} onChange={(e) => setLanMode({ ...lanMode, m: e.target.value })} placeholder="M" className="w-36 rounded-lg border border-border-strong bg-bg-surface px-3 py-2 text-xs text-text-primary" />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-text-primary mb-1">Y (terikat) *</label>
+                          <input value={lanMode.y || ""} onChange={(e) => setLanMode({ ...lanMode, y: e.target.value })} placeholder="Y" className="w-36 rounded-lg border border-border-strong bg-bg-surface px-3 py-2 text-xs text-text-primary" />
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
               {needsTopup && (

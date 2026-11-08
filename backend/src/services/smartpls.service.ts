@@ -82,6 +82,47 @@ function qSquare(y: number[], xs: number[][]): number | null {
   return +(1 - press / sst).toFixed(3);
 }
 
+/** Persentil linear dari sampel bootstrap (q ∈ [0,1]). */
+function persentil(xs: number[], q: number): number {
+  if (!xs.length) return NaN;
+  const s = [...xs].sort((a, b) => a - b);
+  const pos = (s.length - 1) * q;
+  const lo = Math.floor(pos), hi = Math.ceil(pos);
+  return lo === hi ? s[lo] : s[lo] + (s[hi] - s[lo]) * (pos - lo);
+}
+
+/**
+ * SRMR (Standardized Root Mean Square Residual) — kecocokan model.
+ * Membandingkan korelasi observasi antar-indikator dengan korelasi model:
+ *   - indikator sekonstruk: λi·λj
+ *   - indikator beda konstruk: λi·r(konstruk)·λj
+ * Diagonal dianggap 1 (residual 0). Ambang: <0,08 baik; <0,10 dapat diterima.
+ */
+function hitungSrmr(
+  z: Record<string, number[][]>,
+  loading: Record<string, number[]>,
+  korelasi: Record<string, Record<string, number>>,
+): { srmr: number; nPasangan: number } {
+  const items: { konstruk: string; z: number[]; lambda: number }[] = [];
+  for (const k of Object.keys(z)) z[k].forEach((col, j) => items.push({ konstruk: k, z: col, lambda: loading[k][j] }));
+  const p = items.length;
+  if (p < 2) return { srmr: 0, nPasangan: 0 };
+  let sum2 = 0, cnt = 0;
+  for (let i = 0; i < p; i++) {
+    for (let j = i; j < p; j++) {
+      const a = items[i], b = items[j];
+      let implied: number;
+      if (i === j) implied = 1;
+      else if (a.konstruk === b.konstruk) implied = a.lambda * b.lambda;
+      else implied = a.lambda * (korelasi[a.konstruk]?.[b.konstruk] ?? 0) * b.lambda;
+      const obs = i === j ? 1 : pearson(a.z, b.z);
+      sum2 += (obs - implied) ** 2;
+      cnt++;
+    }
+  }
+  return { srmr: +Math.sqrt(sum2 / cnt).toFixed(4), nPasangan: cnt };
+}
+
 /* ================================ Analisis ================================ */
 export function analisisSmartPLS(teks: string, mapping?: Record<string, string[]>): HasilOlahData {
   const { kolom, n } = parseTabel(teks);
@@ -224,8 +265,8 @@ export function analisisSmartPLS(teks: string, mapping?: Record<string, string[]
     }
     for (const eq of equations) {
       const reg = regresiOLS(sb[eq.target], eq.predictors.map((k) => sb[k]), eq.predictors);
-      if (!reg) continue;
-      eq.predictors.forEach((p, j) => bootBeta[`${eq.target}<-${p}`].push(reg.koef[j + 1]));
+      // NaN menjaga indeks bootstrap tetap selaras antar-jalur (penting untuk produk a×b).
+      eq.predictors.forEach((p, j) => bootBeta[`${eq.target}<-${p}`].push(reg ? reg.koef[j + 1] : NaN));
     }
   }
 
@@ -255,12 +296,59 @@ export function analisisSmartPLS(teks: string, mapping?: Record<string, string[]
   const yKey = yKeys[0] || (equations[0] ? equations[0].target : keys[keys.length - 1]);
   const prediktor = [...new Set(equations.flatMap((e) => e.predictors))];
 
+  // --- Efek tidak langsung (mediasi) X → M → Y + VAF ---
+  type EfekTidakLangsung = {
+    dari: string; lewat: string; ke: string; a: number; b: number;
+    efek: number; se: number; t: number; p: number; sig: boolean;
+    ciBawah: number; ciAtas: number; langsung: number; total: number; vaf: number | null; tipe: string;
+  };
+  const jalurDari = (dari: string, ke: string) => jalur.find((j) => j.dari === dari && j.ke === ke);
+  const tidakLangsung: EfekTidakLangsung[] = [];
+  for (const y of yKeys) {
+    for (const m of med) {
+      for (const x of exogen) {
+        const jA = jalurDari(x, m);
+        const jB = jalurDari(m, y);
+        if (!jA || !jB) continue;
+        const a = jA.beta, b = jB.beta, efek = a * b;
+        const bootA = bootBeta[`${m}<-${x}`] || [];
+        const bootB = bootBeta[`${y}<-${m}`] || [];
+        const produk: number[] = [];
+        for (let i = 0; i < Math.min(bootA.length, bootB.length); i++) {
+          if (Number.isFinite(bootA[i]) && Number.isFinite(bootB[i])) produk.push(bootA[i] * bootB[i]);
+        }
+        const se = produk.length ? simpanganBaku(produk) : 0;
+        const t = se > 0 ? +(efek / se).toFixed(3) : 0;
+        const p = +(2 * (1 - normalCdf(Math.abs(t)))).toFixed(4);
+        const langsung = jalurDari(x, y)?.beta ?? 0;
+        const total = langsung + efek;
+        const vaf = total !== 0 ? +(efek / total).toFixed(3) : null;
+        const tipe = vaf === null
+          ? 'Tidak dapat dihitung (efek total = 0)'
+          : vaf >= 0.8 ? 'Mediasi penuh (full mediation)'
+          : vaf >= 0.2 ? 'Mediasi sebagian (partial mediation)'
+          : 'Bukan mediasi (efek langsung dominan)';
+        tidakLangsung.push({
+          dari: x, lewat: m, ke: y, a, b, efek, se, t, p, sig: Math.abs(t) > 1.96,
+          ciBawah: produk.length ? +persentil(produk, 0.025).toFixed(3) : NaN,
+          ciAtas: produk.length ? +persentil(produk, 0.975).toFixed(3) : NaN,
+          langsung, total: +total.toFixed(3), vaf, tipe,
+        });
+      }
+    }
+  }
+
+  // --- SRMR (kecocokan model) ---
+  const srmrHasil = hitungSrmr(z, loading, korelasi);
+
   // --- Angka terstruktur ---
   const angka = {
     n, variabel: keys, yKey, prediktor, iterasi, bootstrapping: B,
     outer: { loading, ave, cr, alpha, item: itemStat },
     diskriminan: { fornell, htmt: htmtMat, korelasi },
     jalur,
+    tidakLangsung,
+    srmr: srmrHasil.srmr,
     r2: Object.fromEntries(r2Rows.map((r) => [r.target, { R2: r.r2, Q2: r.q2 }])),
     vif: Object.fromEntries(jalur.map((j) => [`${j.dari}->${j.ke}`, j.vif])),
   };
@@ -319,6 +407,24 @@ export function analisisSmartPLS(teks: string, mapping?: Record<string, string[]
     md.push('\n> Catatan: sebagian konstruk punya <3 indikator sehingga AVE/CR/alpha kurang stabil.');
   }
 
+  md.push('\n#### Efek Tidak Langsung (Mediasi) & VAF');
+  if (tidakLangsung.length) {
+    md.push(tabelMd(
+      ['Jalur Mediasi', 'a', 'b', 'Efek (a×b)', 'SE', 't', 'p', 'CI 95% (persentil)', 'VAF', 'Kesimpulan'],
+      tidakLangsung.map((e) => [
+        `${e.dari} → ${e.lewat} → ${e.ke}`, e.a, e.b, e.efek, e.se, e.t, e.p,
+        Number.isFinite(e.ciBawah) ? `[${e.ciBawah}; ${e.ciAtas}]` : '—',
+        e.vaf === null ? '—' : e.vaf, e.tipe,
+      ])));
+    md.push('> VAF = efek tidak langsung ÷ efek total (langsung + tidak langsung). VAF ≥ 0,80 → mediasi penuh; 0,20–0,80 → mediasi sebagian; < 0,20 → efek langsung dominan. Signifikansi memakai bootstrapping deterministik (seed tetap).');
+  } else {
+    md.push('> Tidak ada jalur mediasi X → M → Y yang dapat dihitung (perlu konstruk X, mediator M, dan Y).');
+  }
+
+  md.push('\n#### Kecocokan Model — SRMR');
+  md.push(`**SRMR = ${srmrHasil.srmr}** (${srmrHasil.nPasangan} pasangan indikator) → ${srmrHasil.srmr < 0.08 ? 'model cocok (SRMR < 0,08)' : srmrHasil.srmr < 0.10 ? 'model dapat diterima (SRMR < 0,10)' : 'kecocokan model kurang (SRMR ≥ 0,10)'}.`);
+  md.push('> SRMR membandingkan korelasi observasi antar-indikator dengan korelasi yang diimplikasikan model (λi·λj untuk indikator sekonstruk; λi·r·λj antar-konstruk).');
+
   // Interpretasi deterministik (dirangkai dari angka, bukan AI).
   const sig = jalur.filter((j) => j.sig);
   const tidakSig = jalur.filter((j) => !j.sig);
@@ -343,9 +449,14 @@ export function analisisSmartPLS(teks: string, mapping?: Record<string, string[]
   md.push('\n#### Interpretasi');
   md.push(interpretasi.map((t) => `- ${t}`).join('\n'));
 
+  if (tidakLangsung.length) {
+    md.push(`**Efek tidak langsung (ringkas):** ${tidakLangsung.map((e) => `${e.dari}→${e.lewat}→${e.ke} a×b=${e.efek}, p=${e.p}, VAF=${e.vaf ?? '—'} → ${e.tipe}`).join('; ')}.`);
+  }
+  md.push(`**SRMR = ${srmrHasil.srmr}** → ${srmrHasil.srmr < 0.08 ? 'model cocok' : srmrHasil.srmr < 0.10 ? 'model dapat diterima' : 'kecocokan model kurang'}.`);
+
   const ringkas = jalur.length
-    ? `PLS: ${r2Rows.map((r) => `R2 ${r.target}=${r.r2}`).join('; ')}; ${sig.length ? `jalur signifikan: ${sig.map((j) => `${j.dari}→${j.ke} β=${j.beta} (t=${j.t})`).join('; ')}` : 'tidak ada jalur signifikan'}`
-    : `PLS outer model ${keys.join(', ')} (n=${n}); tidak ada model struktural`;
+    ? `PLS: ${r2Rows.map((r) => `R2 ${r.target}=${r.r2}`).join('; ')}; ${sig.length ? `jalur signifikan: ${sig.map((j) => `${j.dari}→${j.ke} β=${j.beta} (t=${j.t})`).join('; ')}` : 'tidak ada jalur signifikan'}${tidakLangsung.length ? `; ${tidakLangsung.map((e) => `VAF ${e.dari}→${e.lewat}→${e.ke}=${e.vaf ?? '—'}`).join(', ')}` : ''}; SRMR=${srmrHasil.srmr}`
+    : `PLS outer model ${keys.join(', ')} (n=${n}); tidak ada model struktural; SRMR=${srmrHasil.srmr}`;
 
   return { n, variabel: keys, yKey, prediktor, angka, markdown: md.join('\n'), ringkas };
 }

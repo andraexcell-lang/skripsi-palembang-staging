@@ -42,10 +42,10 @@ const api = async (p, opt = {}) => {
   return { status: r.status, j };
 };
 
-const buat = async (metode) => {
+const buat = async (metode, tahap = 'full') => {
   const cr = await api('/api/projects', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ judul: `UJI GUARDRAIL METODE ${metode} 123456`, jenis: 'skripsi', metode, tahap: 'full' }),
+    body: JSON.stringify({ judul: `UJI GUARDRAIL METODE ${metode} ${tahap} 123456`, jenis: 'skripsi', metode, tahap }),
   });
   if (!cr.j.item) { console.error('GAGAL BUAT PROYEK', cr.status, cr.j); process.exit(1); }
   return cr.j.item.id;
@@ -54,7 +54,8 @@ const buat = async (metode) => {
 const idKual = await buat('Kualitatif');
 const idKuan = await buat('Kuantitatif');
 const idCamp = await buat('Mixed Method');
-log('proyek uji:', { idKual, idKuan, idCamp });
+const idProp = await buat('Kuantitatif', 'proposal');
+log('proyek uji:', { idKual, idKuan, idCamp, idProp });
 
 try {
   // ---- KUALITATIF ----
@@ -88,8 +89,20 @@ try {
   cek('CAMP: kesiapan metode=campuran', r.j.metode === 'campuran', r.j.metode);
   r = await api(`/api/projects/${idCamp}/generate-bab`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bab: 'bab4' }) });
   cek('CAMP: galat 422 & wording campuran', r.status === 422 && /campuran|mixed/i.test(r.j.error || ''), { status: r.status });
+
+  // ---- GUARDRAIL BAB V: butuh Bab IV dulu (semua metode) ----
+  r = await api(`/api/projects/${idKuan}/generate-bab`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bab: 'bab5' }) });
+  cek('BAB V KUAN: ditolak 422 code BAB5_BUTUH_BAB4', r.status === 422 && r.j.code === 'BAB5_BUTUH_BAB4', { status: r.status, code: r.j.code });
+  cek('BAB V KUAN: wording menyebut Bab IV', /Bab IV/i.test(r.j.error || ''), (r.j.error || '').slice(0, 80));
+
+  r = await api(`/api/projects/${idKual}/generate-bab`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bab: 'bab5' }) });
+  cek('BAB V KUAL: ditolak 422 code BAB5_BUTUH_BAB4', r.status === 422 && r.j.code === 'BAB5_BUTUH_BAB4', { status: r.status, code: r.j.code });
+
+  // ---- PROPOSAL: IV–V terkunci → tidak butuh data ----
+  r = await api(`/api/projects/${idProp}/bab4/kesiapan`);
+  cek('PROPOSAL: butuhData=false (Bab IV terkunci)', r.j.butuhData === false, r.j.butuhData);
 } finally {
-  for (const id of [idKual, idKuan, idCamp]) {
+  for (const id of [idKual, idKuan, idCamp, idProp]) {
     const del = await fetch(`${BASE}/api/projects/${id}`, { method: 'DELETE', headers: H });
     log('cleanup', id, 'HTTP', del.status);
   }

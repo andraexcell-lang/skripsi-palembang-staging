@@ -160,6 +160,39 @@ export function fCdf(f: number, d1: number, d2: number): number {
   return betai(d1 / 2, d2 / 2, (d1 * f) / (d1 * f + d2));
 }
 
+/** P(a,x) — fungsi gamma tak-lengkap teratur (bawah). */
+function gammaP(a: number, x: number): number {
+  if (x <= 0) return 0;
+  if (x < a + 1) {
+    // Deret untuk P(a,x)
+    let ap = a, sum = 1 / a, del = sum;
+    for (let n = 0; n < 500; n++) {
+      ap += 1; del *= x / ap; sum += del;
+      if (Math.abs(del) < Math.abs(sum) * 1e-13) break;
+    }
+    return sum * Math.exp(-x + a * Math.log(x) - gammaln(a));
+  }
+  // Pecahan berlanjut untuk Q(a,x)
+  const FPMIN = 1e-300;
+  let b = x + 1 - a, c = 1 / FPMIN, d = 1 / b, h = d;
+  for (let i = 1; i <= 500; i++) {
+    const an = -i * (i - a);
+    b += 2;
+    d = an * d + b; if (Math.abs(d) < FPMIN) d = FPMIN;
+    c = b + an / c; if (Math.abs(c) < FPMIN) c = FPMIN;
+    d = 1 / d;
+    const del = d * c; h *= del;
+    if (Math.abs(del - 1) < 1e-13) break;
+  }
+  return 1 - Math.exp(-x + a * Math.log(x) - gammaln(a)) * h;
+}
+
+/** CDF distribusi Chi-square. */
+export function chi2Cdf(x: number, df: number): number {
+  if (df <= 0 || x <= 0) return 0;
+  return Math.max(0, Math.min(1, gammaP(df / 2, x / 2)));
+}
+
 /** Kuantil t: t dengan tCdf(t,df)=p (p ∈ (0,1)). */
 export function tInv(p: number, df: number): number {
   let lo = -1e4, hi = 1e4;
@@ -329,3 +362,143 @@ export function glejser(y: number[], xs: number[][], nama: string[] = []): Hasil
 
 export const kategoriAlpha = (a: number): string =>
   a >= 0.9 ? 'Sangat baik' : a >= 0.8 ? 'Baik' : a >= 0.7 ? 'Dapat diterima' : a >= 0.6 ? 'Kurang' : 'Tidak reliabel';
+
+/* ===================== Uji lanjutan (SPSS Lanjutan) ===================== */
+
+/** Uji homogenitas Levene (deviasi absolut dari rata-rata kelompok). */
+export function leveneTest(groups: number[][]): { F: number; df1: number; df2: number; p: number } {
+  const k = groups.length;
+  const n = groups.reduce((a, g) => a + g.length, 0);
+  const z = groups.map((g) => { const m = rata2(g); return g.map((v) => Math.abs(v - m)); });
+  const zbar = z.map(rata2);
+  const zGrand = rata2(z.flat());
+  const ssb = z.reduce((s, g, i) => s + g.length * (zbar[i] - zGrand) ** 2, 0);
+  const ssw = z.reduce((s, g, i) => s + g.reduce((a, v) => a + (v - zbar[i]) ** 2, 0), 0);
+  const df1 = k - 1, df2 = n - k;
+  const F = df2 > 0 && ssw > 0 ? (ssb / df1) / (ssw / df2) : 0;
+  return { F: +F.toFixed(3), df1, df2, p: +(1 - fCdf(F, df1, Math.max(1, df2))).toFixed(4) };
+}
+
+/** ANOVA satu arah. */
+export function anovaOneWay(groups: number[][]): { F: number; df1: number; df2: number; p: number; ssBetween: number; ssWithin: number } {
+  const k = groups.length;
+  const n = groups.reduce((a, g) => a + g.length, 0);
+  const grand = rata2(groups.flat());
+  const ssBetween = groups.reduce((s, g) => s + g.length * (rata2(g) - grand) ** 2, 0);
+  const ssWithin = groups.reduce((s, g) => { const m = rata2(g); return s + g.reduce((a, v) => a + (v - m) ** 2, 0); }, 0);
+  const df1 = k - 1, df2 = n - k;
+  const F = df2 > 0 && ssWithin > 0 ? (ssBetween / df1) / (ssWithin / df2) : 0;
+  return { F: +F.toFixed(3), df1, df2, p: +(1 - fCdf(F, df1, Math.max(1, df2))).toFixed(4), ssBetween: +ssBetween.toFixed(3), ssWithin: +ssWithin.toFixed(3) };
+}
+
+/** Uji t dua sampel independen (Welch, tidak mengasumsikan varians sama). */
+export function tTestIndependent(a: number[], b: number[]): { t: number; df: number; p: number; bedaMean: number } {
+  const n1 = a.length, n2 = b.length;
+  const m1 = rata2(a), m2 = rata2(b);
+  const v1 = ragam(a), v2 = ragam(b);
+  const se = Math.sqrt(v1 / n1 + v2 / n2);
+  const t = se > 0 ? (m1 - m2) / se : 0;
+  const dfNum = (v1 / n1 + v2 / n2) ** 2;
+  const dfDen = (v1 / n1) ** 2 / Math.max(1, n1 - 1) + (v2 / n2) ** 2 / Math.max(1, n2 - 1);
+  const df = dfDen > 0 ? dfNum / dfDen : n1 + n2 - 2;
+  return { t: +t.toFixed(3), df: +df.toFixed(2), p: +(2 * (1 - tCdf(Math.abs(t), df))).toFixed(4), bedaMean: +(m1 - m2).toFixed(3) };
+}
+
+/** Peringkat dengan penanganan nilai seri (rata-rata peringkat). */
+function peringkat(xs: number[]): number[] {
+  const idx = xs.map((v, i) => ({ v, i })).sort((a, b) => a.v - b.v);
+  const r = new Array(xs.length).fill(0);
+  for (let i = 0; i < idx.length;) {
+    let j = i;
+    while (j + 1 < idx.length && idx[j + 1].v === idx[i].v) j++;
+    const rank = (i + j) / 2 + 1;
+    for (let t = i; t <= j; t++) r[idx[t].i] = rank;
+    i = j + 1;
+  }
+  return r;
+}
+
+/** Uji Mann–Whitney U (normal approximation). */
+export function mannWhitney(a: number[], b: number[]): { U: number; z: number; p: number } {
+  const n1 = a.length, n2 = b.length;
+  const all = [...a, ...b];
+  const r = peringkat(all);
+  const R1 = r.slice(0, n1).reduce((s, v) => s + v, 0);
+  const U1 = R1 - (n1 * (n1 + 1)) / 2;
+  const mu = (n1 * n2) / 2;
+  const sigma = Math.sqrt((n1 * n2 * (n1 + n2 + 1)) / 12);
+  const z = sigma > 0 ? (U1 - mu) / sigma : 0;
+  return { U: +U1.toFixed(3), z: +z.toFixed(3), p: +(2 * (1 - normalCdf(Math.abs(z)))).toFixed(4) };
+}
+
+/** Uji Kruskal–Wallis. */
+export function kruskalWallis(groups: number[][]): { H: number; df: number; p: number } {
+  const all = groups.flat();
+  const n = all.length;
+  const r = peringkat(all);
+  let offset = 0;
+  let sum = 0;
+  for (const g of groups) {
+    const rgs = r.slice(offset, offset + g.length);
+    offset += g.length;
+    sum += rgs.reduce((a, v) => a + v, 0) ** 2 / g.length;
+  }
+  const H = n > 0 ? (12 / (n * (n + 1))) * sum - 3 * (n + 1) : 0;
+  const df = groups.length - 1;
+  return { H: +H.toFixed(3), df, p: +(1 - chi2Cdf(H, df)).toFixed(4) };
+}
+
+/** Uji t berpasangan. */
+export function tTestPaired(a: number[], b: number[]): { t: number; df: number; p: number; bedaMean: number } {
+  const n = Math.min(a.length, b.length);
+  const d = Array.from({ length: n }, (_, i) => a[i] - b[i]);
+  const md = rata2(d), sd = simpanganBaku(d);
+  const se = sd / Math.sqrt(n);
+  const t = se > 0 ? md / se : 0;
+  return { t: +t.toFixed(3), df: n - 1, p: +(2 * (1 - tCdf(Math.abs(t), n - 1))).toFixed(4), bedaMean: +md.toFixed(3) };
+}
+
+/** Uji Wilcoxon signed-rank (normal approximation). */
+export function wilcoxonPaired(a: number[], b: number[]): { W: number; z: number; p: number } {
+  const n0 = Math.min(a.length, b.length);
+  const d = Array.from({ length: n0 }, (_, i) => a[i] - b[i]).filter((v) => v !== 0);
+  const n = d.length;
+  if (!n) return { W: 0, z: 0, p: 1 };
+  const r = peringkat(d.map(Math.abs));
+  const Wplus = d.reduce((s, v, i) => s + (v > 0 ? r[i] : 0), 0);
+  const mu = (n * (n + 1)) / 4;
+  const sigma = Math.sqrt((n * (n + 1) * (2 * n + 1)) / 24);
+  const z = sigma > 0 ? (Wplus - mu) / sigma : 0;
+  return { W: +Wplus.toFixed(3), z: +z.toFixed(3), p: +(2 * (1 - normalCdf(Math.abs(z)))).toFixed(4) };
+}
+
+/** Uji Chi-square tabel kontingensi + Cramér's V. */
+export function chiSquareTest(tabel: number[][]): { chi2: number; df: number; p: number; cramersV: number; n: number } {
+  const r = tabel.length, c = tabel[0]?.length ?? 0;
+  const total = tabel.flat().reduce((a, v) => a + v, 0);
+  if (total <= 0 || r < 2 || c < 2) return { chi2: 0, df: 0, p: 1, cramersV: 0, n: total };
+  const rowSum = tabel.map((row) => row.reduce((a, v) => a + v, 0));
+  const colSum = Array.from({ length: c }, (_, j) => tabel.reduce((a, row) => a + row[j], 0));
+  let chi2 = 0;
+  for (let i = 0; i < r; i++) for (let j = 0; j < c; j++) {
+    const e = (rowSum[i] * colSum[j]) / total;
+    if (e > 0) chi2 += (tabel[i][j] - e) ** 2 / e;
+  }
+  const df = (r - 1) * (c - 1);
+  const v = Math.sqrt(chi2 / (total * Math.min(r - 1, c - 1)));
+  return { chi2: +chi2.toFixed(3), df, p: +(1 - chi2Cdf(chi2, df)).toFixed(4), cramersV: +v.toFixed(3), n: total };
+}
+
+/** Uji Sobel (efek mediasi). */
+export function sobelTest(a: number, sa: number, b: number, sb: number): { z: number; p: number; efek: number; se: number } {
+  const efek = a * b;
+  const se = Math.sqrt(b * b * sa * sa + a * a * sb * sb);
+  const z = se > 0 ? efek / se : 0;
+  return { z: +z.toFixed(3), p: +(2 * (1 - normalCdf(Math.abs(z)))).toFixed(4), efek: +efek.toFixed(3), se: +se.toFixed(3) };
+}
+
+/** MRA (Moderated Regression Analysis): Y = a + b1X + b2M + b3(X×M). */
+export function mra(y: number[], x: number[], m: number[]): HasilRegresi | null {
+  const xm = x.map((v, i) => v * m[i]);
+  return regresiOLS(y, [x, m, xm], ['X', 'M', 'X×M']);
+}
