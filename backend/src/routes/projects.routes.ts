@@ -6,6 +6,7 @@ import { requireAuthOrKey } from '../middleware/apiKey';
 import { supabaseAdmin, supabaseAnon } from '../config/supabase';
 import { consumeCredits, getBalance, FEATURE_COSTS } from '../services/credits.service';
 import { generateContent, generateContentStream } from '../services/ai.service';
+import { analisisSPSS } from '../services/olahdata.service';
 
 const router = Router();
 const db = () => supabaseAdmin || supabaseAnon;
@@ -214,6 +215,7 @@ const PANDUAN_SUB: Record<string, string> = {
   implikasi_penelitian: 'Dua bagian bernomor: "1. Implikasi Teoritis" (sumbangan bagi pengembangan ilmu manajemen sumber daya manusia/organisasi) dan "2. Implikasi Manajerial" (rekomendasi kebijakan strategis bagi instansi objek penelitian)',
   tabulasi_data: 'Sajikan ringkasan format tabulasi data mentah responden (Skala Likert 1-5) untuk setiap butir indikator X1, X2, M, dan Y, serta rekapitulasi output report SmartPLS',
   kuisioner: 'Susun LEMBAR KUESIONER berupa TABEL persis 7 kolom "NO | PERNYATAAN | SS | S | KS | TS | STS" (SS = Sangat Setuju, S = Setuju, KS = Kurang Setuju, TS = Tidak Setuju, STS = Sangat Tidak Setuju). Pernyataan bernomor urut per variabel (X1, X2, M, Y) diturunkan dari indikator/kisi-kisi Bab III; kolom SS–STS dikosongkan sebagai ruang isian responden; beri paragraf petunjuk pengisian singkat sebelum tabel',
+  kisi_kisi: 'Sajikan TABEL KISI-KISI INSTRUMEN PENELITIAN dengan TEPAT 4 kolom "No | Dimensi | Indikator | No. Butir Pernyataan" untuk SETIAP variabel; jumlah butir dan kode butir WAJIB persis sama dengan kisi-kisi pada sub Definisi Operasional Bab III (instrumen nyata, bukan contoh singkat)',
   hasil_deskriptif: 'Sajikan TABEL statistik deskriptif per variabel dan per indikator: mean, standar deviasi, nilai minimum, nilai maksimum, serta kategori capaian. Diawali 1 paragraf pengantar dan diakhiri paragraf interpretasi ringkas',
   output_smartpls: 'Sajikan ringkasan laporan output SmartPLS dalam bentuk tabel markdown rapi: (a) Model Path (ringkas), (b) Outer Loadings, (c) Construct Reliability & Validity (Alpha, CR, AVE), (d) Fornell-Larcker Matrix, (e) HTMT, (f) Path Coefficients, (g) Bootstrapping Results. Cantumkan catatan kecil bahwa angka bersifat contoh format dan WAJIB diganti dengan angka riil milik penulis setelah mengunggah data asli',
   turnitin: 'Susun LAPORAN HASIL TURNITIN: tabel ringkas berisi Judul Dokumen, Nama Penulis, Institusi, Tanggal Submit, Similarity Index (%), dan Grand Total; diawali 1 paragraf penjelasan tentang pentingnya orisinalitas dan batas similarity yang umumnya ditetapkan program pascasarjana (<= 20-25%). Cantumkan catatan bahwa persentase contoh harus diganti dengan hasil Turnitin riil milik penulis',
@@ -551,6 +553,220 @@ ATURAN KERAS TENTANG BUKU METODOLOGI:
 - KUTIPAN TUNGGAL (SATU PER SATU): DILARANG menumpuk sitasi ganda dalam satu tanda kurung seperti "(A, 2019; B, 2020)". Setiap kutipan wajib disajikan SATU PER SATU mengiringi kalimatnya masing-masing.
 - SUB-BAB 1.2, 1.3, DAN 1.4: DILARANG MENGGUNAKAN KUTIPAN SAMA SEKALI.`;
 
+/* ============================================================
+   MESIN DAFTAR PUSTAKA TERPUSAT + VERIFIKASI DOI
+   Model TIDAK lagi menulis daftar pustaka per bab; seluruh karya yang disitasi
+   dihimpun di sini: unggahan penulis + artikel nyata (Crossref/OpenAlex) + buku
+   teks metodologi yang benar-benar disitasi. Setiap DOI DIVERIFIKASI ke Crossref
+   sehingga entri karangan/tidak valid tidak masuk Daftar Pustaka.
+   ============================================================ */
+export type EntriPustaka = {
+  doi: string; title: string; authors: string; year: string; url: string;
+  venue?: string; jurnal?: string; sumber?: string; terverifikasi?: boolean;
+};
+
+// Cache hasil susun (per proyek) agar tab Pustaka/cek-sitasi/ekspor memakai daftar
+// yang SAMA dan tak memanggil Crossref berulang. Kunci = id proyek + tanda tangan
+// konten, sehingga edit naskah/judul otomatis membatalkan cache lama.
+const pustakaCache = new Map<string, { at: number; sig: string; val: any }>();
+export const hapusCachePustaka = (id: string) => pustakaCache.delete(id);
+
+// Tanda tangan ringkas konten proyek (judul + panjang tiap bab + jumlah ref unggahan).
+function sigPustaka(p: any): string {
+  const c = p?.content || {};
+  // 'pustaka' dikecualikan: hasil susun disimpan ke content.pustaka, kalau ikut
+  // dihitung justru membatalkan cache setiap kali disimpan.
+  const isi = Object.keys(c).filter((k) => k !== 'pustaka').sort().map((k) => `${k}:${typeof c[k] === 'string' ? c[k].length : 0}`).join(',');
+  return [p?.id || '', p?.judul || '', p?.min_year || '', p?.ref_origin || '',
+    JSON.stringify(p?.identitas?.refs || []).length, isi].join('|');
+}
+
+// Nama keluarga penulis pertama ("Family, Given; ..." → "Family")
+export const namaKeluarga = (authors: string): string =>
+  String(authors || '').split(/[;,]/)[0].trim();
+
+// Verifikasi satu DOI ke Crossref. Tri-state: ok (metadata kanonik), notfound
+// (404 — DOI memang tidak ada → entri dibuang), atau transient (error jaringan/429
+// → JANGAN buang, tahan entri sebagai belum-terverifikasi agar hasil stabil).
+export async function doiValid(doi: string): Promise<
+  | { ok: true; title: string; authors: string; year: string; jurnal: string; url: string }
+  | { ok: false; transient: boolean }
+> {
+  const d = String(doi || '').trim().replace(/^https?:\/\/doi\.org\//i, '');
+  if (!/^10\.\d{4,9}\//.test(d)) return { ok: false, transient: false };
+  try {
+    const r = await fetch(`https://api.crossref.org/works/${encodeURIComponent(d)}?mailto=admin@skripsiplg.my.id`,
+      { signal: (AbortSignal as any).timeout ? (AbortSignal as any).timeout(9000) : undefined });
+    if (r.status === 404) return { ok: false, transient: false };
+    if (!r.ok) return { ok: false, transient: true };
+    const it: any = (await r.json()).message || {};
+    return {
+      ok: true,
+      title: (it.title || [''])[0] || '',
+      authors: (it.author || []).map((a: any) => `${a.family || ''}${a.given ? ', ' + a.given : ''}`).join('; ').slice(0, 300),
+      year: String(it.published?.['date-parts']?.[0]?.[0] || it['published-print']?.['date-parts']?.[0]?.[0] || ''),
+      jurnal: (it['container-title'] || [''])[0] || '',
+      url: it.URL || `https://doi.org/${d}`,
+    };
+  } catch { return { ok: false, transient: true }; }
+}
+
+// Buku teks metodologi (BUKU_TEKS) → entri pustaka nyata.
+function bukuTeksEntri(): EntriPustaka[] {
+  const out: EntriPustaka[] = [];
+  for (const l of BUKU_TEKS.split('\n')) {
+    const m = l.match(/^\s*\d+\.\s+(.+?)\s*\((\d{4})\)\.\s+(.+?)\.\s+([^.]+)\.\s*$/);
+    if (m) out.push({ authors: m[1].trim(), year: m[2], title: m[3].trim(), jurnal: '', doi: '', url: '', sumber: 'buku' });
+  }
+  return out;
+}
+
+// Ekstrak sitasi (Penulis, Tahun) unik dari naskah (kurung maupun naratif) untuk
+// melacak karya yang disitasi namun belum ada di kandidat → dicari ulang ke Crossref.
+function ekstrakSitasi(teks: string, minThn = 2022, maxThn = 2026): { penulis: string; tahun: string }[] {
+  const out: { penulis: string; tahun: string }[] = [];
+  const seen = new Set<string>();
+  const push = (penulis: string, tahun: string) => {
+    const p = String(penulis || '').replace(/[&]/g, ',').split(',').map((s) => s.trim()).filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+    const jml = p.split(/\s+/).filter(Boolean).length;
+    if (p.replace(/[^\p{L}]/gu, '').length < 3 || jml > 6) return;
+    if (!/^(?:19|20)\d{2}$/.test(tahun) || +tahun < minThn || +tahun > maxThn) return;
+    const k = `${p.toLowerCase()}|${tahun}`;
+    if (seen.has(k)) return;
+    seen.add(k); out.push({ penulis: p, tahun });
+  };
+  // Kurung: (Penulis, 2023), (Penulis et al., 2023), (A, 2023; B, 2022)
+  for (const g of teks.match(/\([^()]{1,200}\)/g) || []) {
+    for (const bagian of g.slice(1, -1).split(';')) {
+      const m = bagian.trim().match(/^(.{2,90}?),?\s*((?:19|20)\d{2})[a-z]?$/);
+      if (m) push(m[1].replace(/\s*,?\s*(?:et al\.?|dkk\.?)\s*$/i, ''), m[2]);
+    }
+  }
+  // Naratif: ambil deret kata berhuruf kapital sebelum "(tahun)" (mis. "Menurut
+  // Ghozali (2023)" → "Ghozali"; "Fadhli, Candana, dan Pratiwi (2026)" → ketiganya).
+  // Token TIDAK boleh memuat titik sehingga deret berhenti di akhir kalimat
+  // ("Fayol. Penelitian Salju (2026)" → hanya "Salju"); kata umum di depan dibuang.
+  const BUKAN_NAMA = new Set(['penelitian', 'peneliti', 'menurut', 'hasil', 'adapun', 'sedangkan', 'namun', 'teori', 'data', 'nilai', 'sumber', 'tabel', 'gambar', 'misalnya', 'contohnya', 'adaptasi', 'dari', 'para', 'sebuah', 'suatu', 'temuan', 'uji', 'analisis', 'berdasarkan', 'sejalan', 'sementara', 'jadi', 'maka', 'ini', 'tersebut', 'studi', 'kajian', 'pada', 'oleh', 'dalam', 'dengan', 'yang', 'dan', 'serta', 'domain', 'dimensi', 'indikator', 'butir', 'kolom', 'hal', 'bahwa', 'sebagai', 'terhadap', 'untuk', 'persen', 'poin', 'ketiga', 'keempat', 'kelima', 'bab', 'nomor', 'tahun', 'vol', 'jilid', 'hlm', 'kota', 'dinas', 'kabupaten', 'kecamatan', 'provinsi']);
+  const TOKEN = `[\\p{Lu}][\\p{L}'’\\-]*`;
+  const CONN = `(?:\\s*[,&]\\s*|\\s+(?:dan|serta)\\s+|\\s+)`;
+  const narRe = new RegExp(`(?<![\\p{L}'’\\-])(${TOKEN}(?:${CONN}${TOKEN}){0,4})(?:\\s+(?:dkk|et al)\\.?)?\\s*\\(((?:19|20)\\d{2})[a-z]?\\)`, 'gu');
+  for (const m of teks.matchAll(narRe)) {
+    const tok = m[1].split(/\s+/).filter(Boolean);
+    while (tok.length && BUKAN_NAMA.has(tok[0].toLowerCase().replace(/[^\p{L}]/gu, ''))) tok.shift();
+    if (tok.length) push(tok.join(' '), m[2]);
+  }
+  return out;
+}
+
+// Susun Daftar Pustaka terpusat: kumpulkan → dedupe → (utamakan yang disitasi) →
+// verifikasi DOI → urut alfabetis APA. Kembalikan entri, teks siap simpan/ekspor,
+// serta ringkasan verifikasi.
+export async function susunDaftarPustaka(p: any, force = false): Promise<{ entri: EntriPustaka[]; teks: string; terverifikasi: number; takTerverifikasi: string[] }> {
+  const idCache = String(p?.id || '');
+  const sig = sigPustaka(p);
+  const hit = idCache ? pustakaCache.get(idCache) : undefined;
+  if (!force && hit && hit.sig === sig && Date.now() - hit.at < 30 * 60 * 1000) return hit.val;
+  const custom: EntriPustaka[] = (Array.isArray(p?.identitas?.refs) ? p.identitas.refs : [])
+    .map((r: any) => ({ ...r, sumber: 'unggahan' }));
+  let artikel: EntriPustaka[] = [];
+  try { artikel = (await refsUntuk(p, 24)).map((r) => ({ ...r, sumber: 'artikel' })); } catch { artikel = []; }
+  const kandidat: EntriPustaka[] = [...custom, ...artikel, ...bukuTeksEntri()];
+
+  const seen = new Set<string>();
+  const unik: EntriPustaka[] = [];
+  for (const r of kandidat) {
+    if (!String(r.title || '').trim() && !r.doi) continue;
+    const k = r.doi ? 'doi:' + String(r.doi).toLowerCase()
+      : 'jd:' + String(r.title || '').toLowerCase().replace(/\W+/g, '').slice(0, 70);
+    if (seen.has(k)) continue;
+    seen.add(k); unik.push(r);
+  }
+
+  const thnOk = (r: EntriPustaka) => { const y = parseInt(String(r.year), 10); return !y || (y >= 2022 && y <= 2026); };
+  let pilih = unik.filter((r) => r.sumber === 'unggahan' || thnOk(r));
+
+  // Bila naskah sudah cukup panjang, prioritaskan entri yang benar-benar disitasi
+  // (nama keluarga penulis + tahun muncul di teks). Bila bukti sitasi terlalu sedikit,
+  // pakai seluruh kandidat agar Daftar Pustaka tidak kosong.
+  // Sertakan lampiran/abstrak/artikel: sitasi di bagian itu juga wajib punya entri
+  // Daftar Pustaka (mis. kisi-kisi/kuesioner sering mengutip teori indikator).
+  const teksBab = ['bab1', 'bab2', 'bab3', 'bab4', 'bab5', 'lampiran', 'abstrak', 'artikel', 'karil']
+    .map((k) => String(p?.content?.[k] || '')).join('\n');
+  if (teksBab.trim().length > 3000) {
+    const disitasi = (r: EntriPustaka) => {
+      const fam = namaKeluarga(r.authors);
+      const th = String(r.year || '');
+      if (fam.length < 3 || !th) return false;
+      return new RegExp(fam.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[^\\n]{0,140}?' + th, 'i').test(teksBab);
+    };
+    const sit = pilih.filter((r) => r.sumber === 'unggahan' || disitasi(r));
+    if (sit.length >= 8) pilih = sit;
+  }
+
+  // ------------------------------------------------------------------
+  // RESOLVER SITASI: karya yang benar-benar disitasi di naskah tetapi belum ada di
+  // kandidat (hasil pencarian kata kunci luput) dicari ulang ke Crossref. Diterima
+  // HANYA bila tahun sama + nama keluarga penulis cocok + judul relevan topik —
+  // mencegah entri acak (mis. hasil pencarian yang melenceng) masuk Daftar Pustaka.
+  // ------------------------------------------------------------------
+  const kk = kataKunci(p.judul).toLowerCase().split(/\s+/).filter((w) => w.length >= 4);
+  const norm = (s: string) => String(s || '').toLowerCase().replace(/[^\p{L}]/gu, '');
+  const sudahAda = (penulis: string, tahun: string) => {
+    const fam = norm(penulis.split(/\s+/)[0] || '');
+    return fam.length >= 3 && pilih.some((r) => String(r.year || '') === tahun && norm(namaKeluarga(r.authors)).includes(fam));
+  };
+  const kurang = ekstrakSitasi(teksBab)
+    .filter((c) => !sudahAda(c.penulis, c.tahun))
+    .slice(0, 40);
+  if (kurang.length) {
+    const tambahan = (await Promise.all(kurang.map(async (c) => {
+      const fam = norm(c.penulis.split(/\s+/)[0] || '');
+      if (fam.length < 3) return null;
+      const cari = await crossrefTop(`${c.penulis} ${c.tahun}`, 5, 2022).catch(() => []);
+      const cocokTopik = (title: string) => { const t = String(title || '').toLowerCase(); return kk.filter((w) => t.includes(w)).length >= 2; };
+      const ok = cari.find((r) => String(r.year) === c.tahun
+        && norm(namaKeluarga(r.authors)).includes(fam)
+        && String(r.title || '').length > 15
+        && cocokTopik(r.title));
+      return ok ? ({ ...ok, sumber: 'resolved' } as EntriPustaka) : null;
+    }))).filter(Boolean) as EntriPustaka[];
+    for (const t of tambahan) {
+      if (!pilih.some((r) => r.doi && t.doi && String(r.doi).toLowerCase() === String(t.doi).toLowerCase())) pilih.push(t);
+    }
+  }
+  pilih = pilih.slice(0, 60);
+
+  const takTerverifikasi: string[] = [];
+  const hasil = await Promise.all(pilih.map(async (r) => {
+    if (!r.doi) return { ...r, terverifikasi: false } as EntriPustaka;
+    const v = await doiValid(r.doi);
+    if (v.ok) {
+      return {
+        ...r,
+        title: r.title || v.title, authors: v.authors || r.authors,
+        year: v.year || r.year, jurnal: r.jurnal || r.venue || v.jurnal,
+        url: v.url, terverifikasi: true,
+      } as EntriPustaka;
+    }
+    if (v.transient) return { ...r, terverifikasi: false } as EntriPustaka; // error sementara → tahan
+    takTerverifikasi.push(`${namaKeluarga(r.authors)} (${r.year}) ${String(r.title || '').slice(0, 80)}`);
+    return null; // DOI 404 (memang tak ada) → entri dibuang dari Daftar Pustaka
+  }));
+  let entri = (hasil.filter(Boolean) as EntriPustaka[])
+    .sort((a, b) => `${namaKeluarga(a.authors)} ${a.year}`.localeCompare(`${namaKeluarga(b.authors)} ${b.year}`));
+
+  const teks = entri.map((r, i) => {
+    const kepala = `${r.authors || ''} (${r.year || 't.t.'}). ${r.title || ''}.`;
+    const jurnal = r.jurnal ? ` ${r.jurnal}.` : '';
+    const url = r.doi ? ` https://doi.org/${r.doi}` : (r.url ? ` ${r.url}` : '');
+    return `${i + 1}. ${kepala}${jurnal}${url}`.replace(/\s+/g, ' ').trim();
+  }).join('\n');
+
+  const hasilAkhir = { entri, teks, terverifikasi: entri.filter((e) => e.terverifikasi).length, takTerverifikasi };
+  if (idCache) pustakaCache.set(idCache, { at: Date.now(), sig, val: hasilAkhir });
+  return hasilAkhir;
+}
+
 function refBlock(refs: { doi: string; title: string; authors: string; year: string; url: string; venue?: string; abstract?: string }[], bab?: string) {
   const refsValid = refs.filter((r) => {
     const y = parseInt(r.year, 10);
@@ -570,7 +786,10 @@ const SITASI = `Aturan format: teks bersih — TANPA **bold**, tanpa ---, tanpa 
 (3) daftar bernomor BERTINGKAT — hierarki wajib: tingkat 1 pakai "1." "2." "3."; tingkat 2 (di bawah tingkat 1) pakai "a." "b." "c."; tingkat 3 pakai "1)." "2)."; tingkat 4 pakai "a)." "b).". Tiap butir satu baris, indentasi 4 spasi per tingkat, penomoran tiap tingkat berurutan tanpa melompat; DILARANG memakai bullet "-", "*", atau "•" untuk daftar (semua daftar tetap bernomor); dalam SEL tabel gunakan pemisah " • " pada SATU baris (bukan baris baru); JANGAN menulis "<br>", "<br/>", atau tag HTML apa pun. SEBELUM tiap tabel WAJIB tulis baris "Judul Tabel: <deskripsi isi tabel>", dan SETELAH tiap tabel WAJIB tulis baris "Sumber: <sumber data/rujukan>" tepat di baris berikutnya tanpa jarak kosong; sebelum tiap bagan/gambar WAJIB tulis baris "Judul Gambar: <deskripsi>" — tanpa nomor di depannya; judul harus mencerminkan ISI objeknya (apa yang dibahas + siapa/periode/ukurannya) dan DILARANG sama persis dengan judul sub-babnya. JANGAN tulis caption "Tabel x.y" atau "Gambar x.y" langsung — penomoran tabel & gambar (termasuk Daftar Tabel/Gambar) dibuat otomatis oleh sistem. Rumus ditulis karakter biasa/Unicode (mis. "n = N/(1 + N·e²)", "Y = β₀ + β₁X + e", "r = Σ(x−x̄)(y−ȳ)/√…") — JANGAN format LaTeX ($…$, \\frac, \\sqrt, \\( … \\)); sisa LaTeX akan dibuang sistem sehingga angka/rumusnya jadi rusak. Tulis isi teks dengan huruf normal — JANGAN semua huruf kapital; judul artikel referensi ditulis dengan huruf normal (bukan HURUF BESAR semua). Bagan: satu kotak per baris, panah "↓" atau "→" di baris tersendiri. Langsung mulai dari judul bab. Jangan tulis kata "Ilustratif": tabel fenomena hanya boleh berisi data nyata bersumber, bila tidak ada maka hapus tabelnya.`;
 
 // Bagian sitasi/kutip — Bab V dikecualikan (permintaan owner: tanpa kutipan di Bab 5)
-const SITASI_KUTIP = `Wajib: (1) tulis dalam bahasa yang diminta, (2) bodynote sesuai gaya sitasi yang diminta di setiap sub-bab yang memakai teori/temuan (rentang tahun 2022-2026; kutipan wajib SATU PER SATU, dilarang menumpuk sitasi ganda dalam satu tanda kurung; sub-bab 1.2 Identifikasi Masalah, 1.3 Rumusan Masalah, dan 1.4 Tujuan Penelitian DILARANG memakai sitasi), (3) akhiri dengan sub-bagian "Daftar Pustaka Bab Ini" berisi referensi di atas dalam format gaya sitasi yang diminta lengkap dengan link DOI yang bisa diklik. Untuk ARTIKEL JURNAL: hanya dari daftar referensi (jangan mengarang DOI/judul di luar daftar); untuk BUKU TEKS: hanya dari daftar buku teks tahun ≥ 2022 di atas (teori klasik disebut nama ahli tanpa tahun sitasi, tidak masuk daftar pustaka).`;
+// MESIN: referensi kini TERPUSAT. Model tidak lagi diminta menulis "Daftar Pustaka
+// Bab Ini" (dulu memicu daftar berulang tiap bab); cukup bodynote — Daftar Pustaka
+// tunggal disusun sistem (susunDaftarPustaka) dengan DOI terverifikasi.
+const SITASI_KUTIP = `Wajib: (1) tulis dalam bahasa yang diminta, (2) bodynote sesuai gaya sitasi yang diminta di setiap sub-bab yang memakai teori/temuan (rentang tahun 2022-2026; kutipan wajib SATU PER SATU, dilarang menumpuk sitasi ganda dalam satu tanda kurung; sub-bab 1.2 Identifikasi Masalah, 1.3 Rumusan Masalah, dan 1.4 Tujuan Penelitian DILARANG memakai sitasi), (3) DILARANG KERAS menulis sub-bagian/heading "Daftar Pustaka", "Daftar Pustaka Bab Ini", "Referensi", "Rujukan", atau "Bibliografi" di akhir bab maupun di bagian mana pun bab ini — seluruh karya yang disitasi dihimpun TERPUSAT satu kali pada Daftar Pustaka akhir naskah oleh sistem, jadi cukup bodynote di dalam teks. Untuk ARTIKEL JURNAL: bodynote hanya merujuk artikel di daftar referensi di atas (jangan mengarang DOI/judul di luar daftar); untuk BUKU TEKS: hanya dari daftar buku teks tahun ≥ 2022 di atas (teori klasik disebut nama ahli tanpa tahun sitasi).`;
 const SITASI_BAB5 = `BAB V TANPA KUTIPAN: JANGAN menulis bodynote/sitasi/tautan DOI apa pun, dan JANGAN menyertakan sub-bab "Daftar Pustaka Bab Ini" — kesimpulan, implikasi, dan saran murni diturunkan dari isi Bab I–IV. Wajib: (1) tulis dalam bahasa yang diminta, (2) ringkas dan tegas.`;
 
 // Aturan format khusus generate PER SUB-BAB (endpoint generate-subbab/-stream) —
@@ -652,9 +871,20 @@ export const rapikanPenomoran = (t: string): string => {
 // Item 7: "<br>" di baris non-tabel (di luar baris markdown berekor "|") dipecah jadi
 // baris baru; baris tabel mempertahankan "<br>" agar sel markdown tetap satu baris dan
 // ekspor mengubahnya jadi line break di dalam sel.
-export const normalisasiBab = (t: string): string => rapikanPenomoran(bersihTeks(
+// MESIN: buang blok daftar pustaka/rujukan PER BAB (referensi kini TERPUSAT di panel
+// "Daftar Pustaka"). Model sudah diminta tidak menulisnya; ini jaring pengaman agar
+// konten tersimpan — di studio, ekspor, dan audit — selalu bebas daftar berulang.
+export const buangDaftarPustakaBab = (t: string): string => {
+  const baris = String(t || '').split('\n');
+  const idx = baris.findIndex((l) =>
+    /^(?:daftar\s+pustaka(?:\s+bab\s+ini)?|referensi(?:\s+bab\s+ini)?|rujukan(?:\s+bab\s+ini)?|bibliografi)\s*:?\s*$/i
+      .test(l.replace(/[#*_`]/g, '').trim()));
+  return (idx >= 0 ? baris.slice(0, idx) : baris).join('\n');
+};
+
+export const normalisasiBab = (t: string): string => rapikanPenomoran(buangDaftarPustakaBab(bersihTeks(
   String(t || '').split('\n').map((b) => (b.includes('|') ? b : b.replace(/<br\s*\/?>/gi, '\n'))).join('\n'),
-));
+)));
 
 export function babPrompt(bab: string, p: any, refs: { doi: string; title: string; authors: string; year: string; url: string }[], ekstra: Ekstra = {}) {
   const style = p.citation_style || 'APA 7th';
@@ -803,9 +1033,14 @@ export function babPrompt(bab: string, p: any, refs: { doi: string; title: strin
     : `Susun ${((v.bab5 && v.bab5.judul.toUpperCase()) || 'BAB V')} dengan sub-bagian urut: ${subsNum('bab5').join(', ')} — Simpulan menjawab rumusan masalah satu per satu; Saran praktis/teknis/akademis${adaAgenda ? '; Agenda Penelitian Lanjutan berisi arah penelitian berikutnya berbasis keterbatasan penelitian' : ''}.\n`);
   const s6 = subsNum('lampiran');
   const strukturLTridinanti = `Susun LAMPIRAN TESIS MAGISTER MANAJEMEN (sesuai contoh Tesis Andre Juliansya) dengan sub-bagian urut TEPAT 5: 6.1 Lembar Kuesioner Penelitian (TABEL persis 7 kolom "NO | PERNYATAAN | SS | S | KS | TS | STS" — SS Sangat Setuju, S Setuju, KS Kurang Setuju, TS Tidak Setuju, STS Sangat Tidak Setuju; petunjuk pengisian + skoring SS=5, S=4, KS=3, TS=2, STS=1; pernyataan dikelompokkan PER VARIABEL — X1, X2, M, Y — turunan indikator Bab III; kolom SS–STS dikosongkan sebagai ruang isian responden); 6.2 Hasil Deskriptif Jawaban Responden (TABEL mean, simpangan baku, min, maks per variabel dan per indikator); 6.3 Hasil Olah Data Menggunakan SmartPLS (ringkasan tabel: Full Model, T-Statistics, Outer Loading, Average Variance Extracted (AVE), Akar Kuadrat AVE, Validitas Diskriminan, Cross Loading, Uji Reliabilitas, R-Square, F2, Pengaruh Langsung, Pengaruh Tidak Langsung); 6.4 Tabulasi Jawaban Responden (TABEL TERPISAH per variabel: Tabulasi Jawaban Responden Variabel X1, Tabulasi Jawaban Responden Variabel X2, Tabulasi Jawaban Responden Variabel M, Tabulasi Jawaban Responden Variabel Y — penomoran responden per butir skala Likert); 6.5 Laporan Hasil Similarity Turnitin (tabel Judul, Penulis, Similarity Index, Grand Total — angka contoh dengan catatan WAJIB diganti hasil riil).\n`;
-  const strukturL = isTridinanti ? strukturLTridinanti : (!kuant && s6.length
-    ? `Sub-bagian urut: ${s6.join(', ')} — tiap sub diisi instrumen penelitian NYATA sesuai labelnya (kisi-kisi, pedoman/lembar observasi-keahlian, pernyataan responden, lembar validasi) yang diturunkan dari kajian pustaka dan metode artikelmu, gunakan tabel Markdown bila membantu.\n`
-    : '');
+  const strukturLKuant = kuant
+    ? `Sub-bagian urut TEPAT: ${s6.join(' dan ')} — (a) sub Kisi-Kisi Penelitian memuat TABEL markdown TEPAT 4 kolom "No | Dimensi | Indikator | No. Butir Pernyataan" untuk SETIAP variabel (X1, X2, dan Y); jumlah butir & kode butir WAJIB persis sama dengan kisi-kisi pada sub 3.3 Bab III; (b) sub Pernyataan Kuisioner memuat petunjuk pengisian + skoring (Sangat Setuju = 5, Setuju = 4, Kurang Setuju = 3, Tidak Setuju = 2, Sangat Tidak Setuju = 1) lalu TABEL markdown TEPAT 7 kolom "NO | PERNYATAAN | SS | S | KS | TS | STS" dengan pernyataan bernomor urut per variabel (X1, X2, dan Y) dan kolom SS–STS DIKOSONGKAN sebagai ruang isian responden.\n`
+    : '';
+  const strukturL = isTridinanti ? strukturLTridinanti : (kuant
+    ? strukturLKuant
+    : (s6.length
+      ? `Sub-bagian urut: ${s6.join(', ')} — tiap sub diisi instrumen penelitian NYATA sesuai labelnya (kisi-kisi, pedoman/lembar observasi-keahlian, pernyataan responden, lembar validasi) yang diturunkan dari kajian pustaka dan metode artikelmu, gunakan tabel Markdown bila membantu.\n`
+      : ''));
 
   // TARGET KEDALAMAN — patokan panjang dari hasil terukur referensi mantrariset
   // (Bab I 33rb, Bab II 56rb, Bab III 41rb karakter; uji 6 Okt 2026). Tanpa target
@@ -841,12 +1076,9 @@ export function babPrompt(bab: string, p: any, refs: { doi: string; title: strin
     return (akhir > 0 ? sisa.slice(0, akhir) : sisa).slice(0, 24000);
   })();
 
-  // Opsi A (upload .xlsx/.csv): data tabulasi milik user → angka Bab IV WAJIB dari
-  // data ini, dilarang mengarang angka lain (tanpa data, agen tetap simulasi).
-  const tabulasiNote =
-    bab === 'bab4' && p?.content?.tabulasi
-      ? `DATA TABULASI HASIL OLAH DATA (milik penulis — satu-satunya sumber angka): seluruh angka/tabel hasil pada Bab IV WAJIB diambil PERSIS dari data di bawah; angka yang tidak ada di data ini DILARANG dikarang; bila data tidak mencukupi suatu analisis, sajikan tanpa mengarang angka.\n${String(p.content.tabulasi).slice(0, 12000)}\n`
-      : '';
+  // GUARDRAIL Bab IV (gap #5): sumber angka = olahData (prioritas) → tabulasi → tempelan.
+  // Catatan selalu terpasang bila data ada; generate sendiri DIBLOKIR di endpoint bila kosong.
+  const tabulasiNote = bab === 'bab4' ? dataBab4Note(p) : '';
 
   const map: Record<string, string> = {
     bab1: `${struktur1}${target1}Judul: karya berikut.\n${base}${ref}\n${wajib}${fenomena}Tulis akademik formal Indonesia, siap tempel ke Word.\n${scopeNote}${outlineNote}${SITASI}${SITASI_KUTIP}`,
@@ -859,6 +1091,67 @@ export function babPrompt(bab: string, p: any, refs: { doi: string; title: strin
       : 'kisi-kisi kuisioner, daftar pernyataan per indikator skala Likert, contoh lembar jawaban responden'} serta Lembar Pernyataan/Afirasi. Susun per bagian bernomor 6.1, 6.2, dst. gunakan tabel Markdown bila membantu.\n`}${scopeNote}${outlineNote}${SITASI}${SITASI_KUTIP}`,
   };
   return map[bab] || map.bab1;
+}
+
+/* =====================================================================
+ * GUARDRAIL BAB IV (gap #5) — "no data → no Bab IV".
+ * Sumber angka (prioritas): content.olahData → content.tabulasi → content.dataBab4.
+ * ===================================================================== */
+const MIN_DATA_BAB4 = 40; // karakter minimal agar data dianggap ada
+
+/** Cari sumber data Bab IV pada sebuah proyek. */
+export function sumberDataBab4(p: any): { ada: boolean; jenis: 'olahData' | 'tabulasi' | 'dataBab4' | null; panjang: number; ringkas: string } {
+  const c = p?.content || {};
+  const olah: any = c.olahData;
+  const teksOlah = String(
+    (olah && (olah.markdown || olah.ringkas)) || (typeof olah === 'string' ? olah : '') || ''
+  );
+  const kandidat: Array<['olahData' | 'tabulasi' | 'dataBab4', string]> = [
+    ['olahData', teksOlah],
+    ['tabulasi', String(c.tabulasi || '')],
+    ['dataBab4', String(c.dataBab4 || '')],
+  ];
+  for (const [jenis, teks] of kandidat) {
+    if (teks.trim().length >= MIN_DATA_BAB4) {
+      const ringkas = jenis === 'olahData' && olah?.ringkas
+        ? String(olah.ringkas)
+        : teks.trim().replace(/\s+/g, ' ').slice(0, 160);
+      return { ada: true, jenis, panjang: teks.length, ringkas };
+    }
+  }
+  return { ada: false, jenis: null, panjang: 0, ringkas: '' };
+}
+
+/** Apakah bab ini wajib punya data sebelum boleh digenerate. */
+function babButuhData(p: any, bab: string): boolean {
+  if (bab !== 'bab4') return false;
+  if (String(p?.tahap || '').toLowerCase().startsWith('proposal')) return false; // IV–V terkunci di proposal
+  return true;
+}
+
+/** Blok data yang disuntik ke prompt Bab IV (semua sumber, dengan aturan keras). */
+export function dataBab4Note(p: any): string {
+  const c = p?.content || {};
+  const s = sumberDataBab4(p);
+  if (!s.ada) return '';
+  const bagian: string[] = [];
+  if (c.olahData?.markdown) bagian.push(`[HASIL OLAH DATA SPSS]\n${String(c.olahData.markdown).slice(0, 12000)}`);
+  if (c.tabulasi) bagian.push(`[DATA TABULASI]\n${String(c.tabulasi).slice(0, 12000)}`);
+  if (c.dataBab4) bagian.push(`[DATA TEMPELAN PENULIS]\n${String(c.dataBab4).slice(0, 12000)}`);
+  return `DATA HASIL OLAH DATA (milik penulis — SATU-SATUNYA sumber angka): seluruh angka/tabel pada Bab IV WAJIB diambil PERSIS dari data di bawah; angka yang tidak ada DILARANG dikarang; bila data tidak mencukupi suatu analisis, sajikan tanpa mengarang angka.\n${bagian.join('\n\n')}\n`;
+}
+
+/** Badan galat standar bila Bab IV diminta tanpa data. */
+function galatButuhData(id: string) {
+  return {
+    error: 'Bab IV memerlukan hasil olah data. Unggah/pilih data dulu (Olah Data SPSS, tabulasi, atau tempel hasil) — Bab IV tidak boleh dikarang tanpa data.',
+    code: 'BAB4_BUTUH_DATA',
+    aksi: {
+      olahData: `/api/projects/${id}/olah-data/spss`,
+      tabulasi: `/api/projects/${id}/tabulasi`,
+      dataBab4: `/api/projects/${id}/data-bab4`,
+    },
+  };
 }
 
 router.get('/', requireAuthOrKey, async (req: AuthRequest, res) => {
@@ -900,6 +1193,8 @@ router.post('/:id/generate-bab', requireAuthOrKey, async (req: AuthRequest, res)
     if (!BAB_LIST.includes(bab)) return res.status(400).json({ error: `bab harus salah satu: ${BAB_LIST.join(', ')}` });
     const { data: p, error } = await db().from('projects').select('*').eq('id', id).eq('user_id', req.userId!).single();
     if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    // GUARDRAIL: Bab IV tanpa data → tolak SEBELUM potong kredit.
+    if (babButuhData(p, bab) && !sumberDataBab4(p).ada) return res.status(422).json(galatButuhData(id));
     const cost = biayaBab(p, bab);
     try {
       await consumeCredits(req.userId!, 'bab', `proyek:${id}:${bab}`, cost);
@@ -955,6 +1250,8 @@ router.post('/:id/generate-bab-stream', requireAuthOrKey, async (req: AuthReques
       send('done', { cost: 0, cached: true });
       return res.end();
     }
+    // GUARDRAIL: Bab IV tanpa data → tolak lewat SSE, SEBELUM potong kredit.
+    if (babButuhData(p, bab) && !sumberDataBab4(p).ada) { send('error', galatButuhData(id)); return res.end(); }
     try {
       const r = await consumeCredits(req.userId!, 'bab', `proyek:${id}:${bab}`, cost);
       send('cost', { cost: r.cost });
@@ -1025,13 +1322,57 @@ router.get('/meta/outline', async (req, res) => {
   res.json({ outline: outlineFor({ metode, jenis }) });
 });
 
-// Referensi proyek (untuk Unduh RIS + tab Pustaka): unggahan user dahulu, lalu Crossref by judul — tanpa AI, tanpa kredit
+// Referensi TERPUSAT proyek (tab Pustaka + Unduh RIS + audit sitasi): unggahan
+// penulis + artikel nyata (Crossref/OpenAlex), dedupe + DOI terverifikasi, urut APA.
+// Hasil dicache 10 menit agar tak membombardir Crossref.
 router.get('/:id/references', requireAuthOrKey, async (req: AuthRequest, res) => {
   try {
-    const { data: p, error } = await db().from('projects').select('judul,min_year,identitas').eq('id', String(req.params.id)).eq('user_id', req.userId!).single();
+    const id = String(req.params.id);
+    const { data: p, error } = await db().from('projects').select('*').eq('id', id).eq('user_id', req.userId!).single();
     if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
-    const custom = Array.isArray(p.identitas?.refs) ? p.identitas.refs : [];
-    res.json({ items: [...custom, ...(await crossrefTop(kataKunci(p.judul), 20, p.min_year))] });
+    // susunDaftarPustaka sudah punya cache internal (kunci konten) → konsisten dgn
+    // tab Pustaka, cek-sitasi, dan ekspor; cukup petakan ke bentuk respons.
+    const { entri, terverifikasi, takTerverifikasi } = await susunDaftarPustaka(p);
+    res.json({ items: entri, terverifikasi, takTerverifikasi, total: entri.length });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Bangun & simpan Daftar Pustaka TERPUSAT (DOI diverifikasi) ke content.pustaka —
+// dipakai panel/ekspor sehingga satu naskah punya tepat satu Daftar Pustaka.
+router.post('/:id/pustaka', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { data: p, error } = await db().from('projects').select('*').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    const { entri, teks, terverifikasi, takTerverifikasi } = await susunDaftarPustaka(p, req.query.refresh === '1');
+    const content = { ...(p.content || {}), pustaka: teks };
+    const { error: e2 } = await db().from('projects').update({ content, updated_at: new Date().toISOString() }).eq('id', id);
+    if (e2) throw new Error(e2.message);
+    res.json({ ok: true, total: entri.length, terverifikasi, takTerverifikasi, items: entri, teks });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Cek + rapikan penomoran seluruh bab/lampiran (item 1): nomor sub-bab berurutan,
+// daftar pustaka per bab dibuang. Idempoten — aman dipanggil berulang.
+router.post('/:id/rapikan-penomoran', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { data: p, error } = await db().from('projects').select('content').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    const content = { ...(p.content || {}) };
+    const laporan: Record<string, { sebelum: number; sesudah: number }> = {};
+    for (const k of ['bab1', 'bab2', 'bab3', 'bab4', 'bab5', 'lampiran']) {
+      if (typeof content[k] !== 'string' || !content[k]) continue;
+      const baru = normalisasiBab(content[k]);
+      laporan[k] = { sebelum: content[k].length, sesudah: baru.length };
+      content[k] = baru;
+    }
+    for (const k of Object.keys(content)) {
+      if (k.includes(':') && typeof content[k] === 'string') content[k] = bersihTeks(content[k]);
+    }
+    const { error: e2 } = await db().from('projects').update({ content, updated_at: new Date().toISOString() }).eq('id', id);
+    if (e2) throw new Error(e2.message);
+    res.json({ ok: true, laporan });
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
@@ -1219,6 +1560,174 @@ router.delete('/:id/tabulasi', requireAuthOrKey, async (req: AuthRequest, res) =
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
+/* =====================================================================
+ * OLAH DATA SPSS (paritas §5) — angka deterministik, bukan AI.
+ * ===================================================================== */
+const upOlah = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } }).single('file');
+
+function teksDariFileOlah(file: Express.Multer.File): string {
+  const nama = (file.originalname || '').toLowerCase();
+  if (nama.endsWith('.csv')) return file.buffer.toString('utf8');
+  const wb = XLSX.read(file.buffer, { type: 'buffer' });
+  const bagian: string[] = [];
+  for (const n of wb.SheetNames) {
+    const csv = XLSX.utils.sheet_to_csv(wb.Sheets[n]).trim();
+    if (csv) bagian.push(wb.SheetNames.length > 1 ? `[Sheet: ${n}]\n${csv}` : csv);
+  }
+  return bagian.join('\n\n');
+}
+
+/** Simpan hasil olah data ke proyek: `content.olahData` + `content.tabulasi` (kompatibel prompt lama). */
+async function simpanOlahData(id: string, userId: string, hasil: any) {
+  if (!hasil || !hasil.markdown) throw new Error('Hasil olah data tidak valid (markdown kosong).');
+  const { data: p, error } = await db().from('projects').select('content').eq('id', id).eq('user_id', userId).single();
+  if (error || !p) throw new Error('Proyek tidak ditemukan');
+  const olahData = {
+    dibuat: new Date().toISOString(),
+    n: hasil.n, variabel: hasil.variabel, yKey: hasil.yKey ?? null, prediktor: hasil.prediktor ?? [],
+    angka: hasil.angka ?? null, markdown: String(hasil.markdown), ringkas: String(hasil.ringkas || ''),
+  };
+  const content = { ...(p.content || {}), olahData, tabulasi: String(hasil.markdown) };
+  const { error: e2 } = await db().from('projects').update({ content, updated_at: new Date().toISOString() }).eq('id', id);
+  if (e2) throw new Error(e2.message);
+  return olahData;
+}
+
+// Analisis: multipart `file` (.xlsx/.xls/.csv) ATAU JSON `{ csv, mapping? }`.
+// `?simpan=1` langsung menjadikannya data Bab IV.
+router.post('/:id/olah-data/spss', requireAuthOrKey, (req: AuthRequest, res, next) => {
+  upOlah(req, res, (err: any) => (err ? res.status(400).json({ error: `Upload gagal: ${err.message || err}` }) : next()));
+}, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { data: p, error } = await db().from('projects').select('content').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+
+    let teks = '';
+    if (req.file) teks = teksDariFileOlah(req.file);
+    else if (typeof req.body?.csv === 'string') teks = req.body.csv;
+    if (teks.trim().length < 20) return res.status(400).json({ error: 'Data kosong. Kirim file .xlsx/.csv atau `csv`.' });
+
+    let mapping: Record<string, string[]> | undefined;
+    if (req.body?.mapping) {
+      try { mapping = JSON.parse(String(req.body.mapping)); } catch { /* abaikan mapping rusak */ }
+    }
+
+    let hasil;
+    try {
+      hasil = analisisSPSS(teks.slice(0, 40000), mapping);
+    } catch (e: any) {
+      return res.status(400).json({ error: e.message });
+    }
+
+    let biaya = 0;
+    try {
+      const r = await consumeCredits(req.userId!, 'spss', `proyek:${id}:spss`);
+      biaya = r.cost;
+    } catch (e: any) {
+      if (e.code === 'INSUFFICIENT_CREDITS') return res.status(402).json({ error: e.message, remaining: e.remaining });
+      throw e;
+    }
+
+    const disimpan = req.query.simpan === '1';
+    if (disimpan) await simpanOlahData(id, req.userId!, hasil);
+    res.json({ ok: true, biaya, disimpan, ...hasil });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// "Jadikan Data Bab IV": simpan hasil yang sudah ditampilkan → guardrail terbuka.
+router.post('/:id/olah-data/spss/terapkan', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const hasil = req.body?.hasil || req.body;
+    await simpanOlahData(id, req.userId!, hasil);
+    res.json({ ok: true, siapBab4: true, ringkas: String(hasil?.ringkas || '') });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+router.get('/:id/olah-data', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const { data: p, error } = await db().from('projects').select('content').eq('id', String(req.params.id)).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    res.json({ item: (p.content || {}).olahData || null });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+router.delete('/:id/olah-data', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { data: p, error } = await db().from('projects').select('content').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    const content = { ...(p.content || {}) };
+    delete content.olahData;
+    const { error: e2 } = await db().from('projects').update({ content, updated_at: new Date().toISOString() }).eq('id', id);
+    if (e2) throw new Error(e2.message);
+    res.json({ ok: true });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+/* ===== Guardrail Bab IV — status & data tempelan ===== */
+router.get('/:id/bab4/kesiapan', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { data: p, error } = await db().from('projects').select('*').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    const s = sumberDataBab4(p);
+    res.json({
+      siap: s.ada, jenis: s.jenis, ringkas: s.ringkas, panjang: s.panjang,
+      butuhData: babButuhData(p, 'bab4'),
+      aksi: {
+        olahData: `/api/projects/${id}/olah-data/spss`,
+        tabulasi: `/api/projects/${id}/tabulasi`,
+        dataBab4: `/api/projects/${id}/data-bab4`,
+      },
+    });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+const upDataBab4 = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file');
+
+router.post('/:id/data-bab4', requireAuthOrKey, (req: AuthRequest, res, next) => {
+  upDataBab4(req, res, (err: any) => (err ? res.status(400).json({ error: `Upload gagal: ${err.message || err}` }) : next()));
+}, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    let teks = '';
+    if (req.file) {
+      const nama = (req.file.originalname || '').toLowerCase();
+      if (nama.endsWith('.pdf')) teks = await (await import('../utils/pdf')).pdfText(req.file.buffer, 20000);
+      else if (nama.endsWith('.docx')) {
+        const mammoth: any = await import('mammoth');
+        teks = String((await mammoth.extractRawText({ buffer: req.file.buffer })).value || '');
+      } else if (/\.(xlsx|xls|csv)$/.test(nama)) teks = teksDariFileOlah(req.file);
+      else teks = req.file.buffer.toString('utf8');
+    } else if (typeof req.body?.teks === 'string') teks = req.body.teks;
+
+    teks = teks.replace(/^\uFEFF/, '').trim().slice(0, 20000);
+    if (teks.length < MIN_DATA_BAB4) return res.status(400).json({ error: `Isi data Bab IV minimal ${MIN_DATA_BAB4} karakter.` });
+
+    const { data: p, error } = await db().from('projects').select('content').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    const content = { ...(p.content || {}), dataBab4: teks };
+    const { error: e2 } = await db().from('projects').update({ content, updated_at: new Date().toISOString() }).eq('id', id);
+    if (e2) throw new Error(e2.message);
+    res.json({ ok: true, chars: teks.length, baris: teks.split('\n').length, preview: teks.slice(0, 200) });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+router.delete('/:id/data-bab4', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { data: p, error } = await db().from('projects').select('content').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    const content = { ...(p.content || {}) };
+    delete content.dataBab4;
+    const { error: e2 } = await db().from('projects').update({ content, updated_at: new Date().toISOString() }).eq('id', id);
+    if (e2) throw new Error(e2.message);
+    res.json({ ok: true });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
 // Halaman depan: kata pengantar AI + data identitas (gratis, tanpa potong kredit)
 router.post('/:id/front-matter', requireAuthOrKey, async (req: AuthRequest, res) => {
   try {
@@ -1262,6 +1771,8 @@ router.post('/:id/generate-subbab', requireAuthOrKey, async (req: AuthRequest, r
     const d = db();
     const key = `${bab}:${sub}`;
     if ((p.content || {})[key] && !force) return res.json({ text: p.content[key], cached: true, cost: 0 });
+    // GUARDRAIL: Bab IV tanpa data → tolak sebelum potong kredit.
+    if (babButuhData(p, bab) && !sumberDataBab4(p).ada) return res.status(422).json(galatButuhData(id));
     const { data: paid } = await d.from('credit_ledger').select('id').eq('user_id', req.userId!).eq('ref', `proyek:${id}:${bab}`).limit(1);
     let cost = 0;
     if (force || ((!paid || !paid.length) && !(p.content || {})[bab])) {
@@ -1285,7 +1796,7 @@ router.post('/:id/generate-subbab', requireAuthOrKey, async (req: AuthRequest, r
       }).slice(0, 5);
       prompt = `Susun sub-bab "${sub}" dari ${(outlineFor(p)[bab] || {}).bab || bab} untuk karya berikut. Judul: ${p.judul}. Metode: ${p.metode}. Bahasa: ${p.language || 'Indonesia'}. Gaya sitasi: ${p.citation_style || 'APA 7th'}.\n${refBlock(refs, bab)}\nTulis ${sp.kata} kata akademik dengan bodynote bila memakai teori. Jangan mengarang DOI.${sp.panduan}\n${SITASI_SUB}`;
     }
-    const text = await generateContent(prompt);
+    const text = await generateContent(bab === 'bab4' ? dataBab4Note(p) + prompt : prompt);
     const content = { ...(p.content || {}), [key]: bersihTeks(text) };
     await d.from('projects').update({ content, updated_at: new Date().toISOString() }).eq('id', id);
     res.json({ text: bersihTeks(text), cost });
@@ -1311,6 +1822,8 @@ router.post('/:id/generate-subbab-stream', requireAuthOrKey, async (req: AuthReq
       send('done', { cost: 0, cached: true });
       return res.end();
     }
+    // GUARDRAIL: Bab IV tanpa data → tolak lewat SSE sebelum potong kredit.
+    if (babButuhData(p, bab) && !sumberDataBab4(p).ada) { send('error', galatButuhData(id)); return res.end(); }
     const d = db();
     const { data: paid } = await d.from('credit_ledger').select('id').eq('user_id', req.userId!).eq('ref', `proyek:${id}:${bab}`).limit(1);
     let cost = 0;
@@ -1337,8 +1850,9 @@ router.post('/:id/generate-subbab-stream', requireAuthOrKey, async (req: AuthReq
       prompt = `Susun sub-bab "${sub}" dari ${(outlineFor(p)[bab] || {}).bab || bab} untuk karya berikut. Judul: ${p.judul}. Metode: ${p.metode}. Bahasa: ${p.language || 'Indonesia'}. Gaya sitasi: ${p.citation_style || 'APA 7th'}.\n${refBlock(refs, bab)}\nTulis ${sp.kata} kata akademik dengan bodynote bila memakai teori. Jangan mengarang DOI.${sp.panduan}\n${SITASI_SUB}`;
     }
     let full = '';
+    const promptAkhir = bab === 'bab4' ? dataBab4Note(p) + prompt : prompt;
     try {
-      for await (const t of generateContentStream(prompt)) {
+      for await (const t of generateContentStream(promptAkhir)) {
         full += t;
         send('chunk', { t: bersihTeks(t) });
       }
@@ -1831,11 +2345,7 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
         if (n >= 1 && n <= 5) petaH1[['', 'I', 'II', 'III', 'IV', 'V'][n]] = b.bab.replace(/^Bab\s+[IVX]+\s+/i, '');
       }
       // sub-bab lampiran: "6.1 …" → "Lampiran 1 …"; "6.1.1 …" → "L1.1 …" (ala referensi)
-      const subJudul = (t: string, no: string) => {
-        if (!lampiran) return `${no}  ${t}`;
-        const b = no.split('.');
-        return b.length >= 3 ? `L${b.slice(1).join('.')}  ${t}` : `Lampiran ${b[1] || ''}  ${t}`;
-      };
+      const subJudul = (t: string, no: string) => `${no}  ${t}`;
       // Caption tabel/gambar per bab: "Tabel 2.1 <Judul Tabel: …>" — center, bold,
       // di ATAS objek + field SEQ (paritas referensi; menghidupkan Daftar Tabel/Gambar).
       // Teks judul diambil dari baris "Judul Tabel:/Gambar:" buatan AI (item 2) dengan
@@ -1843,20 +2353,20 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
       // noBab langsung dari kunci bab: judul bab kadang tak ditulis AI (proyek kedua
       // langsung "1.1 Latar Belakang" / "4 HASIL …") tetapi penomoran caption wajib
       // benar — dulu noBab 0 → seluruh caption bab itu hilang (#15).
-      const NO_BAB: Record<string, number> = { bab1: 1, bab2: 2, bab3: 3, bab4: 4, bab5: 5 };
+      const NO_BAB: Record<string, number> = { bab1: 1, bab2: 2, bab3: 3, bab4: 4, bab5: 5, lampiran: 6 };
       let noBab = NO_BAB[kunci] || 0, nTabel = 0, nGambar = 0, judulAktif = '';
       let sudahBab = false; // H1 "BAB …" sudah terbit → "BAB …" berikutnya = teks biasa
       let judulObjek = ''; // "Judul Tabel:/Gambar:" yang menunggu objeknya muncul
       const romawiKeAngka = (r: string) => ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'].indexOf(r) + 1;
       const angkaKeRomawi = (n: number) => ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'][n - 1] || `N${n}`;
       const caption = (label: 'Tabel' | 'Gambar', n: number, judul?: string) => {
-        // tanpa nomor bab (pustaka) → tanpa caption; lampiran tetap → "Tabel L<n>"
-        if (!noBab && !lampiran) return;
+        // tanpa nomor bab (daftar pustaka) → tanpa caption; Bab I–V & Lampiran bernomor
+        if (!noBab) return;
         C.push(new Paragraph({
           alignment: AlignmentType.CENTER,
           spacing: { before: 120, after: 60, line: 240 }, // judul tabel = spasi 1
           children: [
-            new TextRun({ text: lampiran ? `${label} L` : `${label} ${noBab}.`, font: TNR, size: 24, bold: true }),
+            new TextRun({ text: `${label} ${noBab}.`, font: TNR, size: 24, bold: true }),
             new SimpleField(`SEQ ${label} \\s 1`, String(n)),
             new TextRun({ text: judul ? ` ${judul}` : '', font: TNR, size: 24, bold: true }),
           ],
@@ -2047,12 +2557,21 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
           i++; prevList = false; continue;
         }
 
+        // Judul Lampiran ("6 Lampiran" / "LAMPIRAN") → H1 "LAMPIRAN" + mulai penomoran
+        // 6.x (dulu dikonversi ke "Lampiran N"). Cek SEBELUM sub-bab bernomor.
+        if ((kunci === 'lampiran' && /^6\.?\s+Lampiran\s*$/i.test(dt)) || /^LAMPIRAN\s*$/i.test(dt)) {
+          H(1, 'LAMPIRAN');
+          noBab = 6; nTabel = 0; nGambar = 0; judulAktif = '';
+          sudahBab = true;
+          i++; prevList = false; continue;
+        }
+
         // Daftar pustaka global / lampiran — "6. LAMPIRAN" (titik di tengah) ikut dikenali
         // sebagai judul lampiran, bukan jadi butir daftar "1. LAMPIRAN"
-        const mDL = /^(?:\d{1,2}\.\s+)?(DAFTAR PUSTAKA|LAMPIRAN)\b/i.exec(dt);
+        const mDL = /^(?:\d{1,2}\.\s+)?(DAFTAR PUSTAKA|LAMPIRAN)\s*:?\s*$/i.exec(dt);
         if (mDL && dt.length < 120) {
           H(1, mDL[1].toUpperCase());
-          noBab = 0; nTabel = 0; nGambar = 0; judulAktif = '';
+          noBab = mDL[1].toUpperCase() === 'LAMPIRAN' ? 6 : 0; nTabel = 0; nGambar = 0; judulAktif = '';
           sudahBab = true;
           i++; prevList = false; continue;
         }
@@ -2232,33 +2751,28 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
     /* ---------------- 3. Isi: BAB → Daftar Pustaka → Lampiran ---------------- */
     C.length = 0;
     const isiBab = async (kunci: string) => {
-      // Blok "Daftar Pustaka Bab Ini" + entri per-bab selalu di akhir konten bab dan
-      // tidak ada pada dokumen referensi → dibuang total (DAFTAR PUSTAKA global sudah ada)
-      const buangPustaka = (s: string) => {
-        const baris = String(s || '').split('\n');
-        const idx = baris.findIndex((l) => /^daftar pustaka bab ini$/i.test(l.replace(/[#*_`]/g, '').trim()));
-        return (idx >= 0 ? baris.slice(0, idx) : baris).join('\n');
-      };
-      const utama = buangPustaka(pr.content?.[kunci] || '');
+      // Blok "Daftar Pustaka Bab Ini" + entri per-bab dibuang total (Daftar Pustaka
+      // global sudah ada). Konten tersimpan pun sudah dibersihkan mesin saat disimpan.
+      const utama = buangDaftarPustakaBab(pr.content?.[kunci] || '');
       const subs = Object.entries(pr.content || {})
         .filter(([k]) => k.startsWith(`${kunci}:`))
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([, v]) => buangPustaka(String(v)))
+        .map(([, v]) => buangDaftarPustakaBab(String(v)))
         .filter((v) => v && !utama.includes(v.slice(0, 120)));
       const gabung = [utama, ...subs].filter(Boolean).join('\n\n');
       if (gabung.trim()) await mdBody(gabung, kunci);
     };
     for (const b of ['bab1', 'bab2', 'bab3', 'bab4', 'bab5']) await isiBab(b);
 
-    // Daftar Pustaka: unggahan user dulu, lalu Crossref by judul
-    const custom: any[] = Array.isArray(ident.refs) ? ident.refs : [];
+    // Daftar Pustaka TERPUSAT (mesin): unggahan penulis + artikel nyata, DOI
+    // diverifikasi, urut APA — sumber tunggal yang sama dengan tab Pustaka studio.
     let refs: any[] = [];
-    try { refs = [...custom, ...(await crossrefTop(kataKunci(judul), 40, pr.min_year))]; } catch { refs = custom; }
+    try { refs = (await susunDaftarPustaka(pr)).entri; } catch { refs = Array.isArray(ident.refs) ? ident.refs : []; }
     if (refs.length) {
       H(1, 'DAFTAR PUSTAKA');
       for (const r of refs) {
         const kepala = `${r.authors || ''} (${r.year || 't.t.'}). ${rapikanJudul(r.title || '')}.`.replace(/\s+/g, ' ').trim();
-        const sisa = [r.jurnal, r.doi ? '' : r.url].filter(Boolean).join('. ');
+        const sisa = [r.jurnal || r.venue, r.doi ? '' : r.url].filter(Boolean).join('. ');
         // spasi 1 + hanging indent (item 18) — daftar pustaka rapi tanpa jarak berlebih
         P(`${kepala}${sisa ? ` ${sisa}.` : ''}`.trim(), { hang: true, satuSpasi: true });
         if (r.doi) P(`https://doi.org/${r.doi}`, { hang: true, satuSpasi: true });
@@ -2575,34 +3089,22 @@ router.post('/:id/cek-sitasi', requireAuthOrKey, async (req: AuthRequest, res) =
     const c = pr.content || {};
     const teks = ambilTeks(c, ['bab1', 'bab2', 'bab3', 'bab4', 'bab5', 'abstrak', 'lampiran', 'artikel', 'karil'], 40000);
 
-    // 1) Kumpulkan sitasi: (Penulis, Tahun) termasuk gabungan (A, 2020; B, 2018) dan gaya naratif Penulis (2020)
-    const unik = new Map<string, { penulis: string; tahun: string }>();
-    const simpan = (raw: string, penulis: string, tahun: string) => {
-      const k = raw.trim().replace(/\s+/g, ' ');
-      if (k.length < 6 || !/^(19|20)\d{2}$/.test(tahun)) return;
-      if (!unik.has(k)) unik.set(k, { penulis: penulis.trim(), tahun });
-    };
-    for (const g of teks.match(/\([^()]{1,200}\)/g) || []) {
-      if (!/\b(19|20)\d{2}\b/.test(g)) continue;
-      for (const potong of g.slice(1, -1).split(';')) {
-        const t = potong.trim().replace(/\s+/g, ' ');
-        const m = t.match(/^(.{2,70}?)\s*,?\s+((?:19|20)\d{2})[a-z]?$/i);
-        if (m && m[1].length > 1) simpan(t, m[1], m[2]);
-      }
-    }
-    const nar = [...teks.matchAll(/\b([\p{L}][\p{L}'’.-]{2,30}(?:\s+(?:dkk\.?|et al\.?|dll\.?))?)\s+\(((?:19|20)\d{2})[a-z]?\)/gu)];
-    for (const m of nar) simpan(`${m[1]}, ${m[2]}`, m[1], m[2]);
-
-    const daftar = [...unik.entries()].slice(0, 300).map(([raw, v]) => ({ raw, ...v }));
+    // 1) Kumpulkan sitasi (Penulis, Tahun). Memakai ekstraktor yang SAMA dengan mesin
+    //    Daftar Pustaka → daftar penulis penuh "A, B, & C (2023)" tak lagi terpecah
+    //    (menghilangkan temuan "yatim" palsu seperti "Konadi (2023)").
+    const daftar = ekstrakSitasi(teks, 0, 9999).slice(0, 300).map((c) => ({ raw: `${c.penulis}, ${c.tahun}`, ...c }));
     if (!daftar.length) return res.json({ total: 0, nyata: 0, perluDitinjau: 0, semuaCocok: true, temuan: [], catatan: 'Belum ada sitasi (Penulis, Tahun) di naskah.' });
 
-    // 2) Cocokkan dengan Daftar Pustaka proyek (unggahan + Crossref by judul)
-    const custom = Array.isArray(pr.identitas?.refs) ? pr.identitas.refs : [];
-    const refs = [...custom, ...(await crossrefTop(kataKunci(pr.judul), 20, pr.min_year))];
+    // 2) Cocokkan dengan Daftar Pustaka TERPUSAT proyek (mesin susunDaftarPustaka:
+    //    unggahan penulis + artikel nyata, DOI terverifikasi) — sumber tunggal yang
+    //    sama dengan tab Pustaka & ekspor, sehingga status "nyata/yatim" konsisten.
+    let refs: any[] = [];
+    try { refs = (await susunDaftarPustaka(pr)).entri; }
+    catch { refs = Array.isArray(pr.identitas?.refs) ? pr.identitas.refs : []; }
     const nurut = (s: string) => String(s || '').toLowerCase().replace(/[^\p{L}\s]/gu, '');
     const kata = (s: string) => nurut(s).split(/\s+/).filter(Boolean);
     const cocokRef = (penulis: string, tahun: string) => {
-      const p = kata(penulis).filter((w) => !['et', 'al', 'dkk', 'dll', 'dan', 'dkk', 'dengan', 'lain', 'the', 'of'].includes(w));
+      const p = kata(penulis).filter((w) => !['et', 'al', 'dkk', 'dll', 'dan', 'serta', 'dengan', 'lain', 'the', 'of', 'menurut', 'penelitian', 'peneliti', 'hasil', 'ini', 'tersebut', 'pada', 'oleh', 'dalam', 'yang', 'para', 'sebuah', 'suatu', 'adaptasi', 'contohnya', 'misalnya'].includes(w));
       const nama = p[0] || '';
       if (!nama) return null;
       return refs.find((r: any) => String(r.year || '') === tahun && p.every((w) => nurut(r.authors).includes(w))) || null;

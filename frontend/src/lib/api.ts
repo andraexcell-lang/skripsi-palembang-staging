@@ -111,7 +111,8 @@ export async function apiPostStream(path: string, body: any, onText: (t: string)
         let d: any = {};
         try { d = JSON.parse(line.slice(6)); } catch { continue; }
         if (typeof d.t === 'string') { full += d.t; onText(full); }
-        else if (d.error) throw new ApiError(d.error, 500);
+        // Simpan payload galat (code/aksi) agar UI bisa membedakan guardrail Bab IV.
+        else if (d.error) throw new ApiError(d.error, d.code === 'BAB4_BUTUH_DATA' ? 422 : 500, d);
         else if (typeof d.cost === 'number') cost = d.cost;
         else if (d.cached) cached = true;
       }

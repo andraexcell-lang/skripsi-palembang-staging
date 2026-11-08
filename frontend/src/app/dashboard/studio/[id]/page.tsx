@@ -202,6 +202,18 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   const [tabFile, setTabFile] = useState<File | null>(null);
   const [tabLoading, setTabLoading] = useState(false);
   const [tabMsg, setTabMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // Guardrail Bab IV: status kesiapan data + dialog "Masukkan Hasil Olah Data"
+  const [kesiapan, setKesiapan] = useState<any>(null);
+  const [dlgData, setDlgData] = useState(false);
+  // Aksi 1 — Olah Data SPSS otomatis (deterministik, 3 kredit)
+  const [olahFile, setOlahFile] = useState<File | null>(null);
+  const [olahLoading, setOlahLoading] = useState(false);
+  const [olahMsg, setOlahMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // Aksi 3 — tempel/unggah hasil olah data
+  const [dataTeks, setDataTeks] = useState('');
+  const [dataFile, setDataFile] = useState<File | null>(null);
+  const [dataLoading, setDataLoading] = useState(false);
+  const [dataMsg, setDataMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Editor inline per paragraf (paritas referensi): klik → textarea, simpan saat blur
   const [editIdx, setEditIdx] = useState<number | null>(null);
@@ -639,6 +651,11 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
       const r = await apiGet(`/api/projects/meta/outline${q}`);
       setOutline(r.outline || null);
     } catch { /* abaikan */ }
+    try {
+      // Guardrail Bab IV: apakah data olah data sudah siap
+      const r = await apiGet(`/api/projects/${id}/bab4/kesiapan`);
+      setKesiapan(r);
+    } catch { /* abaikan */ }
   }
   useEffect(() => { load(); }, [id]);
 
@@ -659,6 +676,11 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   async function generate(force = false, instruksi?: string, ekstra?: Record<string, unknown>, babAwal?: string) {
     const bab = babAwal || active;
     if (bab === 'pustaka') return;
+    // GUARDRAIL Bab IV: butuh data dulu — "no data → no Bab IV".
+    if (bab === 'bab4' && kesiapan?.butuhData && !kesiapan?.siap) {
+      setDlgData(true);
+      return;
+    }
     // Jeda interaktif paritas referensi: dialog Bagan (Bab II) & metodologi (Bab III)
     if (!force && !ekstra && !proyek?.content?.[bab]) {
       if (bab === 'bab2') { setActive('bab2'); setDlgBagan(true); return; }
@@ -690,8 +712,14 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
       }
       chainRef.current = false;
     } catch (e: any) {
-      setErr(e.message);
-      if (isInsufficientCredits(e)) setNeedsTopup(true);
+      if (e?.data?.code === 'BAB4_BUTUH_DATA' || e?.code === 'BAB4_BUTUH_DATA') {
+        setErr('');
+        setDlgData(true);
+        try { const k = await apiGet(`/api/projects/${id}/bab4/kesiapan`); setKesiapan(k); } catch { /* abaikan */ }
+      } else {
+        setErr(e.message);
+        if (isInsufficientCredits(e)) setNeedsTopup(true);
+      }
       chainRef.current = false;
     }
     setLoading(false);
@@ -739,6 +767,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   /* ---------------- Generate Ulang Bab Ini (tulis ulang + arahan, alur referensi) ---------------- */
   function tulisUlang() {
     if (loading || active === 'pustaka' || !text) return;
+    if (bab4ButuhData) { setDlgData(true); return; }
     const a = labelBab(active) || 'bab ini';
     const i = window.prompt(
       `Tulis ulang ${a} — apa yang perlu diperbaiki? Contoh: "fokuskan pada UMKM kuliner di Surabaya, jangan bahas regulasi" atau "perbanyak data statistik, kurangi teori". Kosongkan bila ingin ditulis ulang biasa tanpa arahan khusus.`,
@@ -885,11 +914,75 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
         delete c.tabulasi;
         return { ...p, content: c };
       });
-      setTabMsg({ ok: true, text: 'Data tabulasi dihapus — Bab IV kembali memakai simulasi agen.' });
+      setTabMsg({ ok: true, text: 'Data tabulasi dihapus.' });
+      await muatKesiapan();
     } catch (e: any) {
       setTabMsg({ ok: false, text: e.message });
     }
     setTabLoading(false);
+  }
+
+  /* ---------------- Guardrail Bab IV: kesiapan data + 3 aksi penyiapan ---------------- */
+  async function muatKesiapan() {
+    try {
+      const r = await apiGet(`/api/projects/${id}/bab4/kesiapan`);
+      setKesiapan(r);
+      return r;
+    } catch { return null; }
+  }
+
+  // Aksi 1 — Olah Data SPSS otomatis (angka deterministik), langsung jadi data Bab IV.
+  async function olahSpssBab4() {
+    if (!olahFile || olahLoading) return;
+    setOlahLoading(true); setOlahMsg(null);
+    try {
+      const r = await apiUpload(`/api/projects/${id}/olah-data/spss?simpan=1`, olahFile);
+      setOlahMsg({ ok: true, text: `Tersimpan — ${r.ringkas || `n=${r.n}`}. Bab IV siap digenerate.` });
+      setOlahFile(null);
+      await muatKesiapan();
+      await load();
+    } catch (e: any) {
+      setOlahMsg({ ok: false, text: e.message });
+      if (isInsufficientCredits(e)) setNeedsTopup(true);
+    }
+    setOlahLoading(false);
+  }
+
+  // Aksi 3 — tempel/unggah hasil olah data (SPSS dsb) sebagai sumber angka Bab IV.
+  async function kirimDataBab4() {
+    if (dataLoading) return;
+    const teks = dataTeks.trim();
+    if (!teks && !dataFile) { setDataMsg({ ok: false, text: 'Tempel atau unggah hasil olah data dulu.' }); return; }
+    setDataLoading(true); setDataMsg(null);
+    try {
+      const r: any = dataFile
+        ? await apiUpload(`/api/projects/${id}/data-bab4`, dataFile)
+        : await apiPost(`/api/projects/${id}/data-bab4`, { teks });
+      setDataMsg({ ok: true, text: `Tersimpan: ${r.chars} karakter · ${r.baris} baris. Bab IV siap digenerate.` });
+      setDataTeks(''); setDataFile(null);
+      await muatKesiapan();
+      await load();
+    } catch (e: any) {
+      setDataMsg({ ok: false, text: e.message });
+    }
+    setDataLoading(false);
+  }
+
+  async function hapusDataBab4() {
+    setDataLoading(true); setDataMsg(null);
+    try {
+      await apiDelete(`/api/projects/${id}/data-bab4`);
+      setProyek((p: any) => {
+        const c = { ...(p?.content || {}) };
+        delete c.dataBab4;
+        return { ...p, content: c };
+      });
+      setDataMsg({ ok: true, text: 'Data tempelan dihapus.' });
+      await muatKesiapan();
+    } catch (e: any) {
+      setDataMsg({ ok: false, text: e.message });
+    }
+    setDataLoading(false);
   }
 
   function downloadRis() {
@@ -947,6 +1040,9 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   const text = active === 'pustaka' ? '' : (proyek?.content?.[active] || '');
   const isPustaka = active === 'pustaka';
   const tabulasiAda = Boolean(proyek?.content?.tabulasi);
+  const dataBab4Ada = Boolean(proyek?.content?.dataBab4);
+  // Guardrail Bab IV: generate ditahan sampai ada data (kecuali tahap proposal)
+  const bab4ButuhData = active === 'bab4' && kesiapan?.butuhData === true && !kesiapan?.siap;
   const subsLampiran = outline?.lampiran?.subs?.length ? outline.lampiran.subs : SUB_LAMPIRAN_BAWAAN;
   // Progress rail (paritas referensi): "N dari 5 Bab · NN% selesai"
   const nBabSelesai = BABS.filter((b) => b.id !== 'lampiran' && proyek?.content?.[b.id]).length;
@@ -1271,15 +1367,26 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
           <div id="dapus" className="bg-white dark:bg-bg-surface text-slate-900 dark:text-text-primary border border-border-subtle rounded-md p-4 sm:p-8 text-sm scroll-mt-24 shadow-sm" style={{ fontFamily: "'Times New Roman', Georgia, serif" }}>{renderDoc(text)}</div>
         )}
 
-        {/* Opsi A — unggah tabulasi (.xlsx/.csv): angka Bab IV dari data asli */}
+        {/* Sumber Data Bab IV — wajib sebelum generate (guardrail "no data → no Bab IV") */}
         {active === 'bab4' && !isPustaka && (
           <div className="mt-10 border border-border-subtle rounded-lg bg-bg-surface p-4 text-xs space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="font-bold text-sm text-text-primary">Data Tabulasi Bab IV <span className="font-normal text-text-muted">(.xlsx / .csv — opsional)</span></h3>
-              {tabulasiAda && (
-                <span className="text-[10px] font-bold uppercase bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 px-2 py-0.5 rounded-full">Terpasang</span>
+              <h3 className="font-bold text-sm text-text-primary">Data Bab IV <span className="font-normal text-text-muted">(wajib sebelum generate)</span></h3>
+              {kesiapan?.siap && (
+                <span className="text-[10px] font-bold uppercase bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 px-2 py-0.5 rounded-full">Terpasang{kesiapan?.jenis ? ` · ${kesiapan.jenis}` : ''}</span>
               )}
             </div>
+            {/* Olah Data otomatis (SPSS) — angka deterministik, bukan AI */}
+            <div className="space-y-2 rounded-lg border border-brand-primary/30 bg-brand-primary/5 p-3">
+              <p className="font-bold text-text-primary">Olah Data otomatis (SPSS) <span className="font-normal text-text-muted">— 3 kredit</span></p>
+              <p className="text-text-secondary">Unggah data mentah (.xlsx/.csv berisi kolom X1…, X2…, Y…). Sistem menghitung deskriptif, validitas, reliabilitas, asumsi klasik, dan regresi secara deterministik, lalu langsung menjadikannya data Bab IV — tanpa dikarang AI.</p>
+              <div className="flex items-center gap-2 flex-wrap">
+                <input type="file" accept=".xlsx,.xls,.csv" onChange={(e) => { setOlahFile(e.target.files?.[0] || null); setOlahMsg(null); }} className="block w-full text-[11px] text-text-secondary file:mr-3 file:rounded-md file:border-0 file:bg-brand-primary file:px-4 file:py-2 file:text-xs file:font-bold file:text-white hover:file:opacity-90 sm:w-auto" />
+                <button onClick={olahSpssBab4} disabled={!olahFile || olahLoading} className="bg-brand-primary text-white px-4 py-2 rounded-lg font-bold disabled:opacity-50">{olahLoading ? 'Menghitung...' : 'Olah Data otomatis'}</button>
+              </div>
+              {olahMsg && <p className={`text-[11px] ${olahMsg.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-accent-red'}`}>{olahMsg.text}</p>}
+            </div>
+
             {tabulasiAda ? (
               <div className="space-y-2">
                 <p className="text-text-secondary">Angka Bab IV diambil <b>persis</b> dari data ini (hasil uji, koefisien, hipotesis) — tanpa mengarang angka lain.</p>
@@ -1295,10 +1402,9 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
               </div>
             ) : (
               <div className="space-y-2">
-                <p className="text-text-secondary">Punya hasil olah data (SPSS/Excel)? Unggah supaya Bab IV memakai angka aslimu. Belum ada? Agen menyusun tabulasi & hasil olahan simulasi sendiri (seluruh uji lulus, semua hipotesis signifikan).</p>
+                <p className="text-text-secondary">Punya tabel hasil dari SPSS/Excel, atau ingin menempel/mengunggah hasilnya? Bab IV memakai angka aslimu. Tanpa data, Bab IV tidak bisa digenerate — angka hasil penelitian tidak boleh dikarang AI.</p>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <input type="file" accept=".xlsx,.xls,.csv" onChange={(e) => { setTabFile(e.target.files?.[0] || null); setTabMsg(null); }} className="block w-full sm:w-auto text-[11px] text-text-secondary file:mr-3 file:rounded-md file:border-0 file:bg-brand-primary file:px-4 file:py-2 file:text-xs file:font-bold file:text-white hover:file:opacity-90" />
-                  <button onClick={kirimTabulasi} disabled={!tabFile || tabLoading} className="bg-brand-primary text-white px-4 py-2 rounded-lg font-bold disabled:opacity-50">{tabLoading ? 'Membaca…' : 'Pasang untuk Bab IV'}</button>
+                  <button onClick={() => setDlgData(true)} className="border border-border-strong text-text-primary px-4 py-2 rounded-lg text-xs font-bold">Sumber data lain…</button>
                 </div>
               </div>
             )}
@@ -1314,12 +1420,17 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                 <p className="text-sm text-text-secondary">Bab belum dibuat.</p>
                 {active === 'bab4' && (
                   <p className="max-w-xl text-xs text-text-muted">
-                    Punya tabulasi data (.xlsx/.csv)? Unggah lewat panel <span className="font-semibold">Data Tabulasi Bab IV</span> di atas —
-                    Bab IV akan memakai angka aslimu. Belum ada data? Agen menyusun tabulasi & hasil olahannya sendiri: seluruh uji
-                    dinyatakan lulus dan semua hipotesis signifikan.
+                    {bab4ButuhData
+                      ? <>Bab IV memerlukan hasil olah data. Klik <button onClick={() => setDlgData(true)} className="font-bold text-brand-primary underline">Masukkan Hasil Olah Data</button> — angka Bab IV tidak boleh dikarang AI.</>
+                      : <>Sumber data Bab IV sudah terpasang ({kesiapan?.jenis || 'data'}). Siap digenerate.</>}
                   </p>
                 )}
-                <button onClick={() => generate()} disabled={loading} className="inline-flex items-center gap-2 rounded-lg bg-brand-primary px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">
+                {bab4ButuhData && (
+                  <button onClick={() => setDlgData(true)} className="inline-flex items-center gap-2 rounded-lg border border-brand-primary px-5 py-2.5 text-sm font-bold text-brand-primary">
+                    Masukkan Hasil Olah Data
+                  </button>
+                )}
+                <button onClick={() => generate()} disabled={loading || bab4ButuhData} title={bab4ButuhData ? 'Bab IV butuh data dulu' : undefined} className="inline-flex items-center gap-2 rounded-lg bg-brand-primary px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">
                   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-4" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" /></svg>
                   {loading ? 'Menggenerate...' : 'Mulai Generate'}
                 </button>
@@ -1329,12 +1440,12 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                 <p className="text-xs text-text-secondary">Datanya salah atau hasilnya kurang tepat? Bab ini bisa ditulis ulang dari awal.</p>
                 {active === 'bab4' && (
                   <p className="max-w-xl text-xs text-text-muted">
-                    Punya tabulasi data (.xlsx/.csv)? Unggah di panel <span className="font-semibold">Data Tabulasi Bab IV</span> di atas
-                    sebelum Generate Ulang agar angka Bab IV memakai data aslimu; tanpa data, agen menyusun tabulasi & hasil olahan
-                    simulasi (seluruh uji lulus, semua hipotesis signifikan).
+                    {bab4ButuhData
+                      ? <>Bab IV memerlukan data sebelum ditulis ulang — <button onClick={() => setDlgData(true)} className="font-bold text-brand-primary underline">Masukkan Hasil Olah Data</button>.</>
+                      : <>Angka Bab IV ditulis ulang dari sumber data terpasang ({kesiapan?.jenis || 'data'}).</>}
                   </p>
                 )}
-                <button onClick={tulisUlang} disabled={loading} className={btnUtil}>
+                <button onClick={tulisUlang} disabled={loading || bab4ButuhData} className={btnUtil}>
                   {loading ? 'Menggenerate...' : active === 'lampiran' ? 'Generate Ulang Lampiran' : 'Generate Ulang Bab Ini'}
                 </button>
               </>
@@ -1526,6 +1637,75 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                   </ul>
                 </details>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Dialog: Masukkan Hasil Olah Data (guardrail Bab IV — no data → no Bab IV) */}
+        {dlgData && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setDlgData(false)}>
+            <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-bg-surface p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
+              <div className="mb-1 flex items-center justify-between">
+                <h3 className="font-bold text-lg text-text-primary">Masukkan Hasil Olah Data</h3>
+                <button onClick={() => setDlgData(false)} className="rounded p-1 text-text-muted hover:bg-bg-surface-hover">✕</button>
+              </div>
+              <p className="mb-4 text-sm text-text-secondary">
+                Bab IV memuat hasil penelitian berupa angka. Tanpa data, Bab IV <b>tidak boleh dikarang</b> — pilih salah satu cara menyiapkan datanya di bawah. Semua angka dihitung sistem secara deterministik, bukan dikarang AI.
+              </p>
+
+              <div className={`mb-4 rounded-lg border p-3 text-xs ${kesiapan?.siap ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-amber-400/40 bg-amber-400/10 text-amber-800 dark:text-amber-200'}`}>
+                {kesiapan?.siap
+                  ? <>Data terpasang ({kesiapan.jenis}) — Bab IV siap digenerate.{kesiapan.ringkas ? ` ${kesiapan.ringkas}` : ''}</>
+                  : <>Belum ada data Bab IV.</>}
+              </div>
+
+              {/* Aksi 1 — Olah Data SPSS otomatis */}
+              <section className="mb-4 rounded-lg border border-border-strong p-4">
+                <p className="text-sm font-bold text-text-primary">1. Olah Data SPSS otomatis <span className="font-normal text-text-muted">(3 kredit)</span></p>
+                <p className="mt-1 text-xs text-text-secondary">Unggah data mentah (.xlsx/.csv) dengan kolom X1…, X2…, Y… — sistem menghitung deskriptif, validitas, reliabilitas, asumsi klasik, dan regresi, lalu menyimpannya sebagai data Bab IV.</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <input type="file" accept=".xlsx,.xls,.csv" onChange={(e) => { setOlahFile(e.target.files?.[0] || null); setOlahMsg(null); }} className="block w-full text-[11px] text-text-secondary file:mr-3 file:rounded-md file:border-0 file:bg-brand-primary file:px-4 file:py-2 file:text-xs file:font-bold file:text-white hover:file:opacity-90 sm:w-auto" />
+                  <button onClick={olahSpssBab4} disabled={!olahFile || olahLoading} className="rounded-lg bg-brand-primary px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{olahLoading ? 'Menghitung...' : 'Olah & pakai untuk Bab IV'}</button>
+                </div>
+                {olahMsg && <p className={`mt-2 text-[11px] ${olahMsg.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-accent-red'}`}>{olahMsg.text}</p>}
+              </section>
+
+              {/* Aksi 2 — unggah tabel hasil olah data */}
+              <section className="mb-4 rounded-lg border border-border-strong p-4">
+                <p className="text-sm font-bold text-text-primary">2. Unggah tabel hasil olah data <span className="font-normal text-text-muted">(.xlsx/.csv)</span></p>
+                <p className="mt-1 text-xs text-text-secondary">Punya tabel hasil dari SPSS/Excel? Unggah supaya Bab IV menyalin angka aslimu apa adanya.</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <input type="file" accept=".xlsx,.xls,.csv" onChange={(e) => { setTabFile(e.target.files?.[0] || null); setTabMsg(null); }} className="block w-full text-[11px] text-text-secondary file:mr-3 file:rounded-md file:border-0 file:bg-brand-primary file:px-4 file:py-2 file:text-xs file:font-bold file:text-white hover:file:opacity-90 sm:w-auto" />
+                  <button onClick={kirimTabulasi} disabled={!tabFile || tabLoading} className="rounded-lg bg-brand-primary px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{tabLoading ? 'Membaca...' : 'Pasang untuk Bab IV'}</button>
+                </div>
+                {tabMsg && <p className={`mt-2 text-[11px] ${tabMsg.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-accent-red'}`}>{tabMsg.text}</p>}
+              </section>
+
+              {/* Aksi 3 — tempel/unggah hasil olah data */}
+              <section className="rounded-lg border border-border-strong p-4">
+                <p className="text-sm font-bold text-text-primary">3. Tempel / unggah hasil olah data</p>
+                <p className="mt-1 text-xs text-text-secondary">Tempel tabel hasil (copy dari SPSS, Word, atau Excel) atau unggah berkas .pdf/.docx/.xlsx/.csv/.txt.</p>
+                <textarea rows={5} value={dataTeks} onChange={(e) => setDataTeks(e.target.value)} placeholder="Contoh: tabel uji t, koefisien, R², signifikansi …" className="mt-2 w-full rounded-lg border border-border-strong bg-bg-base p-3 font-mono text-xs text-text-primary" />
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <input type="file" accept=".pdf,.docx,.xlsx,.xls,.csv,.txt" onChange={(e) => { setDataFile(e.target.files?.[0] || null); setDataMsg(null); }} className="block w-full text-[11px] text-text-secondary file:mr-3 file:rounded-md file:border-0 file:bg-brand-primary file:px-4 file:py-2 file:text-xs file:font-bold file:text-white hover:file:opacity-90 sm:w-auto" />
+                  <button onClick={kirimDataBab4} disabled={dataLoading || (!dataTeks.trim() && !dataFile)} className="rounded-lg bg-brand-primary px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{dataLoading ? 'Menyimpan...' : 'Simpan sebagai data Bab IV'}</button>
+                </div>
+                {dataMsg && <p className={`mt-2 text-[11px] ${dataMsg.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-accent-red'}`}>{dataMsg.text}</p>}
+                {dataBab4Ada && (
+                  <button onClick={hapusDataBab4} disabled={dataLoading} className="mt-3 text-[11px] font-semibold text-accent-red hover:underline disabled:opacity-50">Hapus data tempelan</button>
+                )}
+              </section>
+
+              <div className="mt-5 flex flex-wrap justify-end gap-2">
+                <button onClick={() => setDlgData(false)} className="rounded-lg border border-border-strong px-4 py-2 text-sm font-bold text-text-primary">Tutup</button>
+                <button
+                  onClick={() => { setDlgData(false); generate(); }}
+                  disabled={!kesiapan?.siap || loading}
+                  className="rounded-lg bg-brand-primary px-5 py-2 text-sm font-bold text-white disabled:opacity-50"
+                >
+                  Simpan &amp; Generate Bab IV
+                </button>
+              </div>
             </div>
           </div>
         )}

@@ -1,9 +1,10 @@
 "use client";
 
-import { aiGenerate, isInsufficientCredits } from "@/lib/api";
+import { aiGenerate, apiGet, apiPost, isInsufficientCredits } from "@/lib/api";
 import CreditBadge from "@/components/CreditBadge";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import Link from "next/link";
 
 // 6 kartu Olah Data paritas mantrariset §3.8 — urutan, judul, tag, dan harga
@@ -71,6 +72,59 @@ const TOOLS = [
   },
 ];
 
+/* Renderer Markdown ringan (tanpa dependensi): heading, tabel, daftar, kutipan, paragraf. */
+function inline(s: string): ReactNode {
+  const parts = String(s).split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((p, i) => (p.startsWith('**') && p.endsWith('**')
+    ? <strong key={i}>{p.slice(2, -2)}</strong>
+    : <span key={i}>{p}</span>));
+}
+
+function MdView({ md }: { md: string }) {
+  const baris = md.split('\n');
+  const out: ReactNode[] = [];
+  const sel = (s: string) => s.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+  const pemisah = (s: string) => { const p = sel(s); return p.length >= 2 && p.every((c) => /^:?-+:?$/.test(c)); };
+  let i = 0, key = 0;
+  while (i < baris.length) {
+    const t = baris[i].trim();
+    if (!t) { i++; continue; }
+    if (t.includes('|') && i + 1 < baris.length && pemisah(baris[i + 1].trim())) {
+      const head = sel(t);
+      const rows: string[][] = [];
+      i += 2;
+      while (i < baris.length && baris[i].trim() && baris[i].includes('|')) { rows.push(sel(baris[i])); i++; }
+      out.push(
+        <div key={key++} className="my-3 overflow-x-auto">
+          <table className="w-full border-collapse text-xs">
+            <thead><tr>{head.map((h, k) => <th key={k} className="border border-border-strong bg-bg-surface-hover px-2 py-1 text-left font-semibold">{inline(h)}</th>)}</tr></thead>
+            <tbody>{rows.map((r, k) => <tr key={k}>{head.map((_, j) => <td key={j} className="border border-border-strong px-2 py-1 align-top">{inline(r[j] || '')}</td>)}</tr>)}</tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+    const h = t.match(/^(#{1,6})\s+(.*)$/);
+    if (h) {
+      out.push(<p key={key++} className={`mt-4 mb-1 font-bold text-text-primary ${h[1].length <= 3 ? 'text-sm' : 'text-xs'}`}>{inline(h[2])}</p>);
+      i++; continue;
+    }
+    if (/^\s*[-*]\s+/.test(baris[i])) {
+      const items: string[] = [];
+      while (i < baris.length && /^\s*[-*]\s+/.test(baris[i])) { items.push(baris[i].trim().replace(/^[-*]\s+/, '')); i++; }
+      out.push(<ul key={key++} className="my-2 list-disc space-y-0.5 pl-5">{items.map((it, k) => <li key={k} className="text-xs leading-relaxed">{inline(it)}</li>)}</ul>);
+      continue;
+    }
+    if (/^>\s?/.test(t)) {
+      out.push(<p key={key++} className="my-2 border-l-2 border-brand-primary/40 pl-3 text-xs italic text-text-secondary">{inline(t.replace(/^>\s?/, ''))}</p>);
+      i++; continue;
+    }
+    out.push(<p key={key++} className="my-1 text-xs leading-relaxed text-text-primary">{inline(t)}</p>);
+    i++;
+  }
+  return <div>{out}</div>;
+}
+
 export default function OlahDataPage() {
   const [selectedTool, setSelectedTool] = useState<string | null>(null);
   const [dataInput, setDataInput] = useState("");
@@ -78,6 +132,33 @@ export default function OlahDataPage() {
   const [hasil, setHasil] = useState<string>("");
   const [needsTopup, setNeedsTopup] = useState(false);
   const [spssFile, setSpssFile] = useState<File | null>(null);
+  // Hasil olah data lengkap (angka deterministik + markdown) & proyek tujuan "Jadikan Data Bab IV"
+  const [lengkap, setLengkap] = useState<any>(null);
+  const [proyekList, setProyekList] = useState<any[]>([]);
+  const [proyekId, setProyekId] = useState("");
+  const [terapkanLoading, setTerapkanLoading] = useState(false);
+  const [terapkanMsg, setTerapkanMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    apiGet("/api/projects").then((r: any) => {
+      const items = r.items || [];
+      setProyekList(items);
+      if (items[0]) setProyekId(items[0].id);
+    }).catch(() => { /* abaikan */ });
+  }, []);
+
+  const terapkanBab4 = async () => {
+    if (!lengkap || !proyekId) return;
+    setTerapkanLoading(true);
+    setTerapkanMsg(null);
+    try {
+      const r = await apiPost(`/api/projects/${proyekId}/olah-data/spss/terapkan`, { hasil: lengkap });
+      setTerapkanMsg({ ok: true, text: `Tersimpan. Bab IV proyek terpilih kini memakai hasil ini.${r.ringkas ? ` (${r.ringkas})` : ''}` });
+    } catch (e: any) {
+      setTerapkanMsg({ ok: false, text: e.message });
+    }
+    setTerapkanLoading(false);
+  };
 
   const isFormValid = dataInput.trim().length > 0 || (selectedTool === "spss" && !!spssFile);
 
@@ -86,9 +167,17 @@ export default function OlahDataPage() {
     
     setLoading(true);
     setHasil("");
+    setLengkap(null);
+    setTerapkanMsg(null);
     setNeedsTopup(false);
 
-    if (selectedTool === "spss" && spssFile) {
+    if (selectedTool === "spss") {
+      const csvTeks = dataInput.trim();
+      if (!spssFile && !csvTeks) {
+        setHasil("Error: unggah file .xlsx/.csv atau tempel data CSV dulu.");
+        setLoading(false);
+        return;
+      }
       try {
         const { supabase } = await import('@/lib/supabase');
         const { data: sess } = await supabase.auth.getSession();
@@ -101,16 +190,33 @@ export default function OlahDataPage() {
             }
           }
         }
-        const fd = new FormData();
-        fd.append('file', spssFile);
-        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000'}/api/files/spss`, { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {}, body: fd });
+        const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+        // Bila ada proyek terpilih: pakai endpoint proyek agar bisa langsung "Jadikan Data Bab IV".
+        const lewatProyek = !!proyekId;
+        const url = lewatProyek ? `${API}/api/projects/${proyekId}/olah-data/spss` : `${API}/api/files/spss`;
+        let res: Response;
+        if (spssFile) {
+          const fd = new FormData();
+          fd.append('file', spssFile);
+          res = await fetch(url, { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {}, body: fd });
+        } else {
+          res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+            body: JSON.stringify({ csv: csvTeks }),
+          });
+        }
         const json = await res.json().catch(() => ({}));
         if (!res.ok) {
           if (res.status === 402) setNeedsTopup(true);
           throw new Error(json.error || 'Gagal olah SPSS');
         }
-        const d = (json.deskriptif || []).map((x: any) => `| ${x.variabel} | ${x.n} | ${x.mean} | ${x.sd} | ${x.min} | ${x.max} |`).join('\n');
-        setHasil(`N=${json.n}\n\n| Variabel | n | Mean | SD | Min | Max |\n|---|---|---|---|---|---|\n${d}\n\n${json.interpretasi || ''}`);
+        // Normalisasi kedua bentuk respons → hasil (angka + markdown + ringkas).
+        const hasilObj = json.lengkap
+          ? { ...json.lengkap, n: json.n, variabel: json.variabel, interpretasi: json.interpretasi }
+          : json;
+        setLengkap(hasilObj);
+        setHasil(hasilObj.markdown || `N=${json.n}\n\n${json.interpretasi || ''}`);
       } catch (error: any) {
         setHasil("Error: " + error.message + (/kredit kurang/i.test(error.message || "") ? " Buka Billing untuk top-up." : ""));
       } finally {
@@ -254,9 +360,39 @@ export default function OlahDataPage() {
             </div>
 
             {hasil && (
-              <div className="border border-brand-primary/20 bg-bg-surface-hover rounded-xl p-6 text-sm text-text-primary shadow-sm whitespace-pre-wrap leading-relaxed">
+              <div className="border border-brand-primary/20 bg-bg-surface-hover rounded-xl p-6 text-sm text-text-primary shadow-sm">
                  <h3 className="font-bold text-lg mb-4 text-brand-primary border-b border-border-subtle pb-2">{TOOLS.find((t) => t.id === selectedTool)?.hasil || 'Hasil Analisis:'}</h3>
-                 {hasil}
+                 {selectedTool === 'spss' && lengkap?.markdown ? (
+                   <>
+                     {lengkap.ringkas && (
+                       <div className="mb-4 rounded-lg border border-border-subtle bg-bg-surface p-3 text-xs text-text-secondary">{lengkap.ringkas}</div>
+                     )}
+                     <MdView md={lengkap.markdown} />
+                     {lengkap.interpretasi && (
+                       <p className="mt-4 text-xs leading-relaxed text-text-secondary">{lengkap.interpretasi}</p>
+                     )}
+
+                     {/* Jadikan Data Bab IV — guardrail "no data → no Bab IV" */}
+                     <div className="mt-6 space-y-2 border-t border-border-subtle pt-4">
+                       <label className="block text-xs font-bold text-text-primary">Jadikan Data Bab IV (pilih proyek)</label>
+                       {proyekList.length ? (
+                         <div className="flex flex-wrap items-center gap-2">
+                           <select value={proyekId} onChange={(e) => { setProyekId(e.target.value); setTerapkanMsg(null); }} className="rounded-lg border border-border-strong bg-bg-base px-3 py-2 text-xs text-text-primary">
+                             {proyekList.map((p) => <option key={p.id} value={p.id}>{p.judul}</option>)}
+                           </select>
+                           <button onClick={terapkanBab4} disabled={!proyekId || terapkanLoading} className="rounded-lg bg-brand-primary px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
+                             {terapkanLoading ? 'Menyimpan...' : 'Jadikan Data Bab IV'}
+                           </button>
+                         </div>
+                       ) : (
+                         <p className="text-xs text-text-muted">Belum ada proyek. Buat proyek dulu untuk memakai hasil ini sebagai data Bab IV.</p>
+                       )}
+                       {terapkanMsg && <p className={`text-[11px] ${terapkanMsg.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-accent-red'}`}>{terapkanMsg.text}</p>}
+                     </div>
+                   </>
+                 ) : (
+                   <div className="whitespace-pre-wrap leading-relaxed">{hasil}</div>
+                 )}
               </div>
             )}
           </div>

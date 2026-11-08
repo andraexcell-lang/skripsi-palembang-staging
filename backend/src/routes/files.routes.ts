@@ -5,6 +5,7 @@ import { AuthRequest, requireAuth } from '../middleware/auth';
 import { requireAuthOrKey } from '../middleware/apiKey';
 import { consumeCredits, addCredits, FEATURE_COSTS } from '../services/credits.service';
 import { generateContent } from '../services/ai.service';
+import { analisisSPSS } from '../services/olahdata.service';
 import { crossrefTop } from './projects.routes';
 
 const router = Router();
@@ -499,37 +500,50 @@ router.post('/pptx', requireAuthOrKey, async (req: AuthRequest, res) => {  try {
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
+// Olah Data SPSS — kini memakai mesin deterministik (services/olahdata.service):
+// deskriptif, validitas, reliabilitas, asumsi klasik, dan regresi berganda.
+// Bentuk respons lama (deskriptif/n/interpretasi) tetap dipertahankan + `lengkap`.
 router.post('/spss', requireAuth, upload.single('file'), async (req: AuthRequest, res) => {
   try {
     let csv = (req.body?.csv || '') as string;
     if (req.file) {
-      const wb = XLSX.read(req.file.buffer, { type: 'buffer' });
-      csv = XLSX.utils.sheet_to_csv(wb.Sheets[wb.SheetNames[0]]).slice(0, 20000);
+      const name = (req.file.originalname || '').toLowerCase();
+      if (name.endsWith('.csv')) {
+        csv = req.file.buffer.toString('utf8');
+      } else {
+        const wb = XLSX.read(req.file.buffer, { type: 'buffer' });
+        csv = wb.SheetNames.map((n) => XLSX.utils.sheet_to_csv(wb.Sheets[n])).join('\n').slice(0, 40000);
+      }
     }
-    if (!csv) return res.status(400).json({ error: 'Kirim csv (teks) atau upload xlsx/csv' });
+    if (!csv.trim()) return res.status(400).json({ error: 'Kirim csv (teks) atau upload xlsx/csv' });
+
+    let hasil;
+    try {
+      hasil = analisisSPSS(csv, req.body?.mapping ? JSON.parse(String(req.body.mapping)) : undefined);
+    } catch (e: any) {
+      return res.status(400).json({ error: e.message });
+    }
+
     try {
       await consumeCredits(req.userId!, 'spss', 'olahdata:spss');
     } catch (e: any) {
       if (e.code === 'INSUFFICIENT_CREDITS') return res.status(402).json({ error: e.message, remaining: e.remaining });
       throw e;
     }
-    const rows = csv.trim().split('\n').map((l) => l.split(/[;,]/).map((v) => v.trim()));
-    const header = rows[0];
-    const desc = header.map((h, c) => {
-      const col = rows.slice(1).map((r) => parseFloat(r[c])).filter((v) => !isNaN(v));
-      if (!col.length) return null;
-      const mean = col.reduce((a, b) => a + b, 0) / col.length;
-      const sd = Math.sqrt(col.reduce((a, b) => a + (b - mean) ** 2, 0) / col.length);
-      return { variabel: h, n: col.length, mean: +mean.toFixed(3), sd: +sd.toFixed(3), min: Math.min(...col), max: Math.max(...col) };
-    }).filter(Boolean);
-    let interpretasi: string;
+
+    const deskriptif = hasil.variabel.map((v) => {
+      const d = hasil.angka.deskriptif[v];
+      return { variabel: v, n: d.n, mean: d.mean, sd: d.sd, min: d.min, max: d.max };
+    });
+
+    let interpretasi = 'Lihat tabel hasil olah data pada bagian "lengkap".';
     try {
-      interpretasi = await generateContent(`Berperan sebagai dosen statistik. Data: ${header.join(', ')} (${rows.length - 1} responden). Statistik deskriptif: ${JSON.stringify(desc)}. Tulis interpretasi gaya SPSS (validitas/reliabilitas belum dihitung tanpa item detail) + saran uji lanjutan (asumsi klasik, regresi) dalam Markdown Indonesia.`);
-    } catch (e: any) {
-      await addCredits(req.userId!, 3, 'refund:spss-gagal').catch(() => {});
-      throw e;
-    }
-    res.json({ deskriptif: desc, n: rows.length - 1, interpretasi });
+      interpretasi = await generateContent(
+        `Berperan sebagai dosen statistik. Ringkas hasil olah data berikut dalam 2 paragraf Bahasa Indonesia akademik (jangan mengubah/mengarang angka):\n${hasil.markdown.slice(0, 8000)}`
+      );
+    } catch { /* narasi opsional — angka tetap dari mesin deterministik */ }
+
+    res.json({ deskriptif, n: hasil.n, variabel: hasil.variabel, interpretasi, lengkap: { angka: hasil.angka, markdown: hasil.markdown, ringkas: hasil.ringkas } });
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
