@@ -72,6 +72,43 @@ try {
   // Proyek tak dikenal → 404.
   r = await post('/api/projects/00000000-0000-0000-0000-000000000000/ringkas', { bab: 'bab1', judul: '1.1 Latar Belakang' });
   cek('ringkas: proyek tak dikenal → 404', r.status === 404, { status: r.status });
+
+  // Tambah Sub-bab: rute terdaftar + validasi (tanpa memanggil AI).
+  r = await post(`/api/projects/${id}/sub-bab/tambah`, { bab: 'bab99', judul: 'Analisis Tambahan' });
+  cek('tambah sub-bab: bab tak dikenal → 400', r.status === 400, { status: r.status, err: r.j.error });
+
+  r = await post(`/api/projects/${id}/sub-bab/tambah`, { bab: 'bab1', judul: '' });
+  cek('tambah sub-bab: judul kosong → 400', r.status === 400, { status: r.status, err: r.j.error });
+
+  r = await post(`/api/projects/${id}/sub-bab/tambah`, { bab: 'bab1', judul: 'x'.repeat(200) });
+  cek('tambah sub-bab: judul >120 → 400', r.status === 400, { status: r.status, err: r.j.error });
+
+  r = await post(`/api/projects/${id}/sub-bab/tambah`, { bab: 'bab1', judul: 'Analisis Tambahan' });
+  cek('tambah sub-bab: bab kosong → 400 belum digenerate', r.status === 400 && /belum digenerate/i.test(r.j.error || ''), { status: r.status, err: r.j.error });
+
+  r = await post('/api/projects/00000000-0000-0000-0000-000000000000/sub-bab/tambah', { bab: 'bab1', judul: 'Analisis Tambahan' });
+  cek('tambah sub-bab: proyek tak dikenal → 404', r.status === 404, { status: r.status });
+
+  // Regresi: menyisipkan sub-bab TIDAK boleh mengubah/menghapus isi bab yang ada.
+  // Semai naskah langsung ke DB (melewati normalisasi) — termasuk blok "Daftar Pustaka"
+  // per bab — lalu sisipkan sub-bab manual (gratis) dan pastikan semua masih utuh.
+  const { createClient } = await import('@supabase/supabase-js');
+  const svc = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
+  const semai =
+    '1.1 Latar Belakang\n\nParagraf uji pertama yang harus tetap ada setelah penyisipan.\n\n' +
+    '1.2 Rumusan Masalah\n\nParagraf kedua yang juga harus tetap ada.\n\n' +
+    'Daftar Pustaka\n\nSantoso, B. (2023). Judul Buku Uji. Penerbit.';
+  const { error: eSemai } = await svc.from('projects').update({ content: { bab1: semai } }).eq('id', id);
+  cek('tambah sub-bab: semai naskah uji', !eSemai, eSemai && eSemai.message);
+
+  r = await post(`/api/projects/${id}/sub-bab/tambah`, { bab: 'bab1', judul: 'Uji Sisip', isi: 'Isi sub-bab uji yang disisipkan manual.' });
+  cek('tambah sub-bab (manual): 200', r.status === 200, { status: r.status, err: r.j.error });
+  const sesudah = String(r.j.content || '');
+  cek('tambah sub-bab: nomor lanjut 1.3', /^1\.3 Uji Sisip/m.test(sesudah), { head: sesudah.split('\n').slice(0, 12) });
+  cek('tambah sub-bab: paragraf 1.1 lama tetap ada', /Paragraf uji pertama yang harus tetap ada/.test(sesudah));
+  cek('tambah sub-bab: paragraf 1.2 lama tetap ada', /Paragraf kedua yang juga harus tetap ada/.test(sesudah));
+  cek('tambah sub-bab: blok daftar pustaka per bab TIDAK dihapus', /Santoso, B\. \(2023\)/.test(sesudah) && /\bDaftar Pustaka\b/.test(sesudah));
+  cek('tambah sub-bab: isi manual tersimpan', /Isi sub-bab uji yang disisipkan manual/.test(sesudah));
 } finally {
   const del = await fetch(`${BASE}/api/projects/${id}`, { method: 'DELETE', headers: H });
   log('cleanup', id, 'HTTP', del.status);

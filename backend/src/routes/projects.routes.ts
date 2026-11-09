@@ -4009,6 +4009,75 @@ router.post('/:id/penjelasan', requireAuthOrKey, async (req: AuthRequest, res) =
 });
 
 // Hapus satu sub-bab dari naskah (gratis — persis seperti referensi)
+// Tambah satu sub-bab baru di akhir sebuah bab (paritas referensi).
+// Nomor sub-bab dibuat otomatis (lanjutan nomor level-1 terakhir). Isi boleh
+// diketik sendiri (gratis) atau ditulis AI (1 kredit, refund bila gagal).
+router.post('/:id/sub-bab/tambah', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { bab, judul, isi, tulis, arahan } = req.body || {};
+    if (!BAB_LIST.includes(bab)) return res.status(400).json({ error: 'bab tidak dikenal' });
+    const judulBersih = String(judul || '').trim();
+    if (!judulBersih || judulBersih.length > 120) return res.status(400).json({ error: 'judul sub-bab tidak valid' });
+    const { data: pr, error } = await db().from('projects').select('*').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !pr) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    const teks = String((pr.content || {})[bab] || '');
+    if (!teks.trim()) return res.status(400).json({ error: 'Bab ini belum digenerate.' });
+
+    // Nomor bab dari kunci konten, lalu nomor sub-bab level-1 berikutnya.
+    const noBab = bab === 'lampiran' ? 6 : Number(String(bab).replace(/[^0-9]/g, '')) || 1;
+    const reLvl1 = new RegExp(`^${noBab}\\.(\\d+)(?:\\.\\d+)*\\.?\\s+\\S`);
+    let maxNo = 0;
+    for (const l of teks.split('\n')) {
+      const tt = String(l).replace(/[*#_`]/g, ' ').replace(/\s+/g, ' ').trim();
+      const m = tt.match(reLvl1);
+      if (m) maxNo = Math.max(maxNo, parseInt(m[1], 10));
+    }
+    const heading = `${noBab}.${maxNo + 1} ${judulBersih}`;
+
+    let isiFinal = String(isi || '').trim();
+    const mintaTulis = !!tulis && !isiFinal;
+    if (mintaTulis) {
+      const { plan } = await getBalance(req.userId!);
+      if (plan !== 'admin') {
+        try {
+          await consumeCredits(req.userId!, 'tambah_sub', `proyek:${id}:tambah-sub:${bab}`);
+        } catch (e: any) {
+          if (e.code === 'INSUFFICIENT_CREDITS') return res.status(402).json({ error: e.message, remaining: e.remaining });
+          throw e;
+        }
+      }
+      try {
+        isiFinal = String(await generateContent(
+          `Kamu asisten penulisan skripsi. Tulis ISI sub-bab BARU berjudul "${judulBersih}" untuk ${NAMA_BAB[bab]}.\n` +
+          `Judul skripsi: ${pr.judul}\nMetode: ${pr.metode}\nBahasa: ${pr.language || 'Indonesia'}\n\n` +
+          `Konteks bab (ringkas):\n${teks.slice(0, 5000)}\n\n` +
+          `Tulis 2-4 paragraf akademis yang runtut dan relevan dengan konteks bab. Bahasa Indonesia baku, teks polos tanpa markdown, ` +
+          `tanpa judul/penomoran (judul dibuat sistem). ` +
+          (arahan ? `Arahan tambahan: ${String(arahan).slice(0, 300)}. ` : '') +
+          `Jangan mengarang angka hasil penelitian atau sitasi baru bila tidak ada dasarnya.`
+        ) || '').trim();
+      } catch (e: any) {
+        if (plan !== 'admin') await addCreditsRefund(req.userId!, 'tambah_sub', `refund:${id}:tambah-sub-gagal`);
+        return res.status(502).json({ error: e.message || 'Gagal menulis sub-bab. Kreditmu dikembalikan.' });
+      }
+      if (!isiFinal) {
+        if (plan !== 'admin') await addCreditsRefund(req.userId!, 'tambah_sub', `refund:${id}:tambah-sub-kosong`);
+        return res.status(502).json({ error: 'Hasil kosong. Kreditmu dikembalikan.' });
+      }
+    }
+
+    const potongan = `\n\n${heading}${isiFinal ? `\n\n${isiFinal}` : ''}`;
+    // PENTING: append TIDAK boleh mengubah/menghapus isi bab yang sudah ada.
+    // Cukup rapikan nomor heading (rapikanPenomoran tidak menghapus teks), jangan
+    // jalankan normalisasiBab penuh yang juga membuang blok daftar pustaka per bab.
+    const baru = rapikanPenomoran(`${teks.replace(/\s+$/, '')}${potongan}`);
+    await db().from('projects').update({ content: { ...pr.content, [bab]: baru }, updated_at: new Date().toISOString() }).eq('id', id);
+    const { credits } = await getBalance(req.userId!);
+    res.json({ ok: true, content: baru, judul: heading, ditulisAi: mintaTulis, sisaKredit: credits });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
 router.post('/:id/sub-bab/hapus', requireAuthOrKey, async (req: AuthRequest, res) => {
   try {
     const id = String(req.params.id);

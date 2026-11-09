@@ -140,6 +140,7 @@ const LUCIDE: Record<string, string> = {
     '<path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"></path><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"></path>',
   sparkles:
     '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path><path d="M20 3v4"></path><path d="M22 5h-4"></path><path d="M4 17v2"></path><path d="M5 18H3"></path>',
+  plus: '<path d="M5 12h14"></path><path d="M12 5v14"></path>',
 };
 
 function Ico({ n, className = 'size-3.5' }: { n: keyof typeof LUCIDE | string; className?: string }) {
@@ -174,7 +175,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   const [refs, setRefs] = useState<any[]>([]);
   const [abstrakLoading, setAbstrakLoading] = useState(false);
   const [pptLoading, setPptLoading] = useState(false);
-  const [nomor, setNomor] = useState('1.1');
+  const [nomor, setNomor] = useState('angka');
   const [outline, setOutline] = useState<any>(null);
   // Modal "Bukti Kutipan" saat sitasi diklik — paritas mantrariset
   const [bukti, setBukti] = useState<any>(null);
@@ -200,6 +201,16 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   const [upFile, setUpFile] = useState<File | null>(null);
   const [upLoading, setUpLoading] = useState(false);
   const [upMsg, setUpMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // Tambah Sub-bab (paritas referensi): sisipkan sub-bab baru ke bab terpilih.
+  // Isi bisa diketik sendiri (gratis) atau ditulis AI (1 kredit).
+  const [showSubBab, setShowSubBab] = useState(false);
+  const [sbBab, setSbBab] = useState('bab1');
+  const [sbJudul, setSbJudul] = useState('');
+  const [sbIsi, setSbIsi] = useState('');
+  const [sbTulis, setSbTulis] = useState(false);
+  const [sbArahan, setSbArahan] = useState('');
+  const [sbLoading, setSbLoading] = useState(false);
+  const [sbErr, setSbErr] = useState('');
   // Opsi A: unggah tabulasi .xlsx/.csv → angka Bab IV memakai data asli pengguna
   const [tabFile, setTabFile] = useState<File | null>(null);
   const [tabLoading, setTabLoading] = useState(false);
@@ -253,15 +264,30 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   useEffect(() => { jobRef.current = job; }, [job]);
 
   const ROMAWI_HURUF = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const hurufBesar = (n: number) => ROMAWI_HURUF[(n - 1 + 26) % 26] || String(n);
+  const hurufKecil = (n: number) => String.fromCharCode(97 + ((n - 1 + 26) % 26));
 
+  // Format penomoran TAMPILAN sub-bab (paritas referensi, 4 mode). Naskah tetap
+  // menyimpan pola hierarkis "N.M", "N.M.K", "N.M.K.L" — mode hanya mengubah
+  // tampilannya:
+  //   angka       : 1.1 / 1.1.1  (biarkan apa adanya)
+  //   huruf       : A. / 1. / a.
+  //   angka_huruf : 1.1 / 1.1.1 / a.
+  //   tanpa       : Tanpa nomor
   function fmtHeading(line: string): string {
-    if (nomor !== 'A') return line;
-    const m = line.match(/^(\d+)\.(\d+)\.?\s+(.*)$/);
-    if (m) {
-      const a = ROMAWI_HURUF[(parseInt(m[1], 10) - 1 + 26) % 26] || m[1];
-      return `${a}. ${m[2]}. ${m[3]}`;
+    const m = line.match(/^(\d+(?:\.\d+){1,3})\.?\s+(.*)$/);
+    if (!m) return line;
+    const grp = m[1].split('.').map((x) => parseInt(x, 10));
+    const judul = m[2];
+    const tingkat = grp.length - 1; // 1 = sub-bab, 2 = anak, 3 = cucu
+    if (nomor === 'tanpa') return judul;
+    if (nomor === 'huruf') {
+      if (tingkat <= 1) return `${hurufBesar(grp[1])}. ${judul}`;
+      if (tingkat === 2) return `${grp[2]}. ${judul}`;
+      return `${hurufKecil(grp[3])}. ${judul}`;
     }
-    return line;
+    if (nomor === 'angka_huruf' && tingkat >= 3) return `${hurufKecil(grp[3])}. ${judul}`;
+    return line; // 'angka' (bawaan) — biarkan penomoran aslinya
   }
 
   function cleanMd(s: string): string {
@@ -501,7 +527,9 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
         // Paritas DOCX: label tebal tanpa nomor (LABEL_GARIS ikut digarisbawahi),
         // baris "Sumber:" rata kiri tanpa indeks — paragraf biasa tetap justify + indent-8.
         const garis = LABEL_GARIS.test(teks);
-        const tebal = garis || LABEL_TEBAL.test(teks);
+        // Sub-sub-bab (3+ tingkat, mis. "4.1.1 Profil") → tebal + ikut mode penomoran.
+        const deepHead = /^\d+(?:\.\d+){2,}\.?\s+\S/.test(teks) && teks.length < 140;
+        const tebal = garis || LABEL_TEBAL.test(teks) || deepHead;
         const sumber = /^Sumber\s*:/i.test(teks);
         const kelas = tebal
           ? `cursor-text -mx-1 mb-2 rounded-md px-1 text-left font-semibold leading-snug transition-colors hover:bg-brand-primary/5${garis ? ' underline underline-offset-2' : ''}`
@@ -514,7 +542,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
             onClick={(e) => { if ((e.target as HTMLElement).closest('a')) return; mulaiEdit(idx, lines[idx], babKey); }}
             className={kelas}
           >
-            {renderSitasi(teks, `l${idx}-`)}
+            {renderSitasi(deepHead ? fmtHeading(teks) : teks, `l${idx}-`)}
           </p>
         );
       }
@@ -1119,6 +1147,46 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     } catch (e: any) { setErr(e.message); }
   }
 
+  /* ---------------- Tambah Sub-bab (paritas referensi) ----------------
+     Sisipkan sub-bab baru ke akhir bab terpilih. Isi boleh diketik sendiri
+     (gratis) atau ditulis AI (1 kredit). Nomor sub-bab dibuat otomatis. */
+  function openTambahSubBab(bab: string) {
+    const target = BABS.some((b) => b.id === bab) ? bab : active;
+    if (!String(proyek?.content?.[target] || '').trim()) {
+      setErr('Generate bab ini dulu sebelum menambah sub-bab.');
+      return;
+    }
+    setErr(''); setPesan('');
+    setSbBab(target); setSbJudul(''); setSbIsi(''); setSbTulis(false); setSbArahan(''); setSbErr('');
+    setShowSubBab(true);
+  }
+
+  async function tambahSubBab() {
+    const judul = sbJudul.trim();
+    if (!judul) { setSbErr('Judul sub-bab wajib diisi.'); return; }
+    if (judul.length > 120) { setSbErr('Judul terlalu panjang (maks 120 karakter).'); return; }
+    if (sbTulis && !window.confirm(
+      `Tulis isi sub-bab "${judul}" dengan AI? Dikenakan 1 kredit (admin gratis). ` +
+      `Isi yang sudah ada tidak diubah — sub-bab baru ditambahkan di akhir bab. Lanjutkan?`
+    )) return;
+    setSbLoading(true); setSbErr(''); setNeedsTopup(false);
+    try {
+      const r = await apiPost(`/api/projects/${id}/sub-bab/tambah`, {
+        bab: sbBab, judul,
+        isi: sbIsi.trim() || undefined,
+        tulis: sbTulis,
+        arahan: sbArahan.trim() || undefined,
+      });
+      setProyek((p: any) => ({ ...p, content: { ...(p?.content || {}), [sbBab]: r.content } }));
+      setShowSubBab(false);
+      setPesan(`Sub-bab "${r.judul || judul}" ditambahkan ke ${labelBab(sbBab)}${sbTulis ? '' : ' (isi kosong — klik bagiannya untuk menulis)'}.`);
+    } catch (e: any) {
+      setSbErr(e.message);
+      if (isInsufficientCredits(e)) setNeedsTopup(true);
+    }
+    setSbLoading(false);
+  }
+
   /* ---------------- Sesuaikan Skripsi (5 kredit) ---------------- */
   async function sesuaikan() {
     if (sesLoading) return;
@@ -1416,6 +1484,17 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
             </button>
           </div>
           <button
+            onClick={() => openTambahSubBab(active)}
+            title="Sisipkan sub-bab baru, atau ikuti pedoman kampus (PDF/Word)"
+            className="flex w-full items-start gap-2 rounded-md px-3 py-2.5 text-left text-sm font-semibold text-text-secondary transition-colors hover:bg-bg-surface-hover"
+          >
+            <Ico n="plus" className="mt-0.5 size-4 shrink-0" />
+            <span>
+              Tambah Sub-bab
+              <span className="mt-0.5 block text-xs font-normal text-text-muted">Sisipkan sub-bab baru, atau ikuti pedoman kampus (PDF/Word).</span>
+            </span>
+          </button>
+          <button
             onClick={() => { setShowUpload(true); }}
             title="Tambahkan artikel PDF milikmu sendiri sebagai referensi (maksimal 10)"
             className="flex w-full items-start gap-2 rounded-md px-3 py-2.5 text-left text-sm font-semibold text-text-secondary transition-colors hover:bg-bg-surface-hover"
@@ -1531,15 +1610,16 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
               <button onClick={downloadRis} className={btnChip} title="Unduh Daftar Pustaka (.ris) — siap impor ke Mendeley/Zotero"><Ico n="download" /> RIS</button>
               <Link href="/dashboard/plagiasi" className={`${btnChip} inline-flex`} title="Cek Plagiasi"><Ico n="shield" /> Cek Plagiasi</Link>
               <select value={nomor} onChange={(e) => setNomor(e.target.value)} className="rounded-lg border border-border-strong bg-bg-surface p-2 text-xs font-semibold text-text-primary" title="Format penomoran sub-bab">
-                <option value="1.1">Nomor 1.1 / 1.1.1</option>
-                <option value="A">Nomor A. / 1. / a.</option>
+                <option value="angka">Nomor 1.1 / 1.1.1</option>
+                <option value="huruf">Nomor A. / 1. / a.</option>
+                <option value="angka_huruf">Nomor 1.1 / 1.1.1 / a.</option>
+                <option value="tanpa">Tanpa nomor</option>
               </select>
-              {!isPustaka && active === 'bab2' && (
-                <select value={studi} onChange={(e) => setStudi(e.target.value)} className="rounded-lg border border-border-strong bg-bg-surface p-2 text-xs font-semibold text-text-primary" title='Berapa studi yang dibahas di "Penelitian Terdahulu". Berlaku saat sub-bab itu ditulis ulang.'>
-                  <option value="10">Studi terdahulu: 10 (bawaan)</option>
-                  {['15', '20', '25', '30', '35', '40', '45', '50'].map((n) => <option key={n} value={n}>Studi terdahulu: {n} (1 paragraf/studi)</option>)}
-                </select>
-              )}
+              <select value={studi} onChange={(e) => setStudi(e.target.value)} className="rounded-lg border border-border-strong bg-bg-surface p-2 text-xs font-semibold text-text-primary" title='Berapa studi yang dibahas di "Penelitian Terdahulu". Berlaku saat sub-bab itu ditulis ulang.'>
+                {['3', '5', '8', '10', '15', '20', '25', '30', '35', '40', '45', '50'].map((n) => (
+                  <option key={n} value={n}>Studi terdahulu: {n}{n === '10' ? ' (bawaan)' : Number(n) <= 8 ? ` (tabel ${n} baris)` : ' (1 paragraf/studi)'}</option>
+                ))}
+              </select>
               <button onClick={generateAbstrak} disabled={abstrakLoading} className={btnChip} title="Abstrak Indonesia + Inggris (1 kredit)">
                 {abstrakLoading ? '...' : 'Abstrak ID+EN'}
               </button>
@@ -1672,6 +1752,22 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
             Lampiran, dan Daftar Pustaka dirender menerus dalam satu "kertas". */}
         {adaIsi && (
           <div id="dapus" className="mx-auto max-w-3xl rounded-md border border-border-subtle bg-white p-4 text-sm text-slate-900 shadow-sm sm:p-8 lg:p-14 dark:bg-bg-surface dark:text-text-primary" style={{ fontFamily: "'Times New Roman', Georgia, serif" }}>
+            {/* Banner penyelesaian (paritas referensi) — muncul saat kelima bab lengkap. */}
+            {nBabSelesai >= 5 && (
+              <div className="mb-6 rounded-lg border border-brand-primary/40 bg-brand-primary/5 p-4 text-center font-sans sm:p-6">
+                <p className="text-lg" aria-hidden>🎉🥳🎊</p>
+                <h3 className="mt-2 text-lg font-bold text-text-primary">Selamat! Penelitian Anda sudah selesai 🎓✨</h3>
+                <p className="mt-1 text-sm text-text-secondary">Semua bab sudah lengkap. Lanjut siapkan presentasi atau latihan sidang? 💪</p>
+                <div className="mt-3 flex flex-wrap justify-center gap-2">
+                  <button onClick={downloadPpt} disabled={pptLoading} className={btnChip} title="Buat slide presentasi (.pptx) dari isi proyek ini">
+                    <Ico n="presentation" /> {pptLoading ? 'Membuat...' : 'Buat PPT 📊'}
+                  </button>
+                  <button onClick={prediksiSoal} disabled={soalLoading} className={btnChip} title="Daftar pertanyaan & jawaban dalam bentuk teks">
+                    <Ico n="help" /> {soalLoading ? 'Menyusun...' : 'Buat Pertanyaan Sidang 🎤'}
+                  </button>
+                </div>
+              </div>
+            )}
             {!!abstrakTeks.trim() && (
               <section id="abstrak" className="scroll-mt-20">
                 <h2 className="mb-3 text-center text-lg font-bold">ABSTRAK &amp; ABSTRACT</h2>
@@ -1690,9 +1786,14 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                 {renderDoc(String(proyek?.content?.[b.id] || ''), b.id)}
                 <div className="mt-8 flex flex-col items-center gap-2 text-center">
                   <p className="text-xs text-text-secondary">Datanya salah atau hasilnya kurang tepat? Bab ini bisa ditulis ulang dari awal.</p>
-                  <button onClick={() => tulisUlang(b.id)} disabled={loading || jobAktif} className={btnUtil}>
-                    {loading && active === b.id ? 'Menggenerate...' : 'Generate Ulang Bab Ini'}
-                  </button>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <button onClick={() => tulisUlang(b.id)} disabled={loading || jobAktif} className={btnUtil}>
+                      {loading && active === b.id ? 'Menggenerate...' : 'Generate Ulang Bab Ini'}
+                    </button>
+                    <button onClick={() => openTambahSubBab(b.id)} disabled={loading || jobAktif} className={btnUtil}>
+                      Tambah Sub-bab
+                    </button>
+                  </div>
                 </div>
               </section>
             ))}
@@ -1845,6 +1946,67 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
               {upMsg?.ok && (
                 <p className="text-[11px] text-text-muted">Sumber baru tersimpan. Klik <b>Tambah Sitasi</b> untuk menyisipkan sitasinya ke naskah.</p>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Modal: Tambah Sub-bab (paritas referensi) */}
+        {showSubBab && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => { if (!sbLoading) setShowSubBab(false); }}>
+            <div className="w-full max-w-lg rounded-xl bg-bg-surface p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="font-bold text-base text-text-primary">Tambah Sub-bab</h3>
+                <button onClick={() => setShowSubBab(false)} disabled={sbLoading} className="rounded p-1 text-xs font-semibold text-text-muted hover:bg-bg-surface-hover disabled:opacity-50">Tutup</button>
+              </div>
+              <p className="mb-3 text-xs text-text-secondary">Sisipkan sub-bab baru di akhir bab. Nomornya dibuat otomatis dan naskah lama tidak diubah.</p>
+
+              <label className="mb-1 block text-xs font-semibold text-text-primary">Bab tujuan</label>
+              <select value={sbBab} onChange={(e) => setSbBab(e.target.value)} className="mb-3 w-full rounded-lg border border-border-strong bg-bg-surface p-2 text-sm font-semibold text-text-primary">
+                {BABS.filter((b) => b.id !== 'lampiran').map((b) => (
+                  <option key={b.id} value={b.id} disabled={!proyek?.content?.[b.id]}>{labelBab(b.id)}{proyek?.content?.[b.id] ? '' : ' (belum digenerate)'}</option>
+                ))}
+              </select>
+
+              <label className="mb-1 block text-xs font-semibold text-text-primary">Judul sub-bab</label>
+              <input
+                value={sbJudul}
+                onChange={(e) => setSbJudul(e.target.value)}
+                maxLength={120}
+                placeholder="mis. Analisis Tambahan Kompensasi"
+                className="mb-3 w-full rounded-lg border border-border-strong bg-bg-surface p-2 text-sm text-text-primary focus:outline-none focus:ring-1 focus:ring-brand-primary"
+              />
+
+              <label className="mb-1 block text-xs font-semibold text-text-primary">Isi (opsional — ketik sendiri, gratis)</label>
+              <textarea
+                value={sbIsi}
+                onChange={(e) => setSbIsi(e.target.value)}
+                rows={4}
+                placeholder="Kosongkan bila ingin ditulis AI (centang di bawah)."
+                className="mb-3 w-full resize-y rounded-lg border border-border-strong bg-bg-surface p-2 text-sm text-text-primary focus:outline-none focus:ring-1 focus:ring-brand-primary"
+              />
+
+              <label className="mb-2 flex items-start gap-2 text-xs text-text-primary">
+                <input type="checkbox" checked={sbTulis} onChange={(e) => setSbTulis(e.target.checked)} className="mt-0.5 accent-brand-primary" disabled={!!sbIsi.trim()} />
+                <span>
+                  Tulis isinya dengan AI <span className="font-semibold text-brand-primary">(1 kredit)</span> — diabaikan bila isi sudah diketik di atas.
+                </span>
+              </label>
+              {sbTulis && !sbIsi.trim() && (
+                <input
+                  value={sbArahan}
+                  onChange={(e) => setSbArahan(e.target.value)}
+                  placeholder="Arahan singkat untuk AI (opsional)"
+                  className="mb-2 w-full rounded-lg border border-border-strong bg-bg-surface p-2 text-sm text-text-primary focus:outline-none focus:ring-1 focus:ring-brand-primary"
+                />
+              )}
+
+              {sbErr && <p className="mb-2 text-xs text-accent-red">{sbErr}</p>}
+              <div className="mt-1 flex justify-end gap-2">
+                <button onClick={() => setShowSubBab(false)} disabled={sbLoading} className="rounded-lg border border-border-strong bg-bg-surface px-4 py-2 text-sm font-semibold text-text-primary hover:bg-bg-surface-hover disabled:opacity-50">Batal</button>
+                <button onClick={tambahSubBab} disabled={sbLoading || !sbJudul.trim()} className="rounded-lg bg-brand-primary px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+                  {sbLoading ? (sbTulis && !sbIsi.trim() ? 'Menulis...' : 'Menyisipkan...') : 'Tambah Sub-bab'}
+                </button>
+              </div>
             </div>
           </div>
         )}
