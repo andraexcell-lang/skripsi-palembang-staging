@@ -1100,6 +1100,56 @@ export function babPrompt(bab: string, p: any, refs: { doi: string; title: strin
 }
 
 /* =====================================================================
+ * SAMBUNGAN BAB (anti-duplikasi).
+ * Bila output berhenti sebelum target panjang (finishReason MAX_TOKENS /
+ * kuota), dulu disambung dengan mengirim ULANG `babPrompt` LENGKAP + penanda
+ * "=== LANJUTAN ===". Karena babPrompt memuat seluruh spesifikasi struktur,
+ * model justru MENULIS ULANG bab dari awal (cacat: 1.1–1.7 lalu 1.1–1.7 lagi).
+ * Sekarang sambungan: (1) hanya dipicu bila sub-bab wajib BELUM lengkap, dan
+ * (2) memakai prompt RINGKAS tanpa struktur penuh agar model benar-benar
+ * melanjutkan, bukan mengulang.
+ * ===================================================================== */
+function subsLengkapBab(bab: string, p: any, full: string): boolean {
+  const v = varianFor(p);
+  const n = NOMOR_BAB[bab] || 6;
+  const subs = (v[bab] && v[bab].subs) || [];
+  if (!subs.length) return false;
+  const t = String(full || '');
+  // Heading dianggap ada bila muncul di awal baris (toleransi markdown **/#/>).
+  return subs.every((_s, i) => new RegExp('^[\\s>#*]*' + n + '\\.' + (i + 1) + '[\\s.]', 'm').test(t));
+}
+
+export function perluSambungBab(bab: string, p: any, full: string, targetChars: number): boolean {
+  if (targetChars <= 0) return false;
+  if (String(full || '').replace(/\s/g, '').length >= targetChars * 0.95) return false;
+  return !subsLengkapBab(bab, p, full);
+}
+
+export function promptLanjutanBab(bab: string, p: any, full: string, targetChars: number): string {
+  const v = varianFor(p);
+  const n = NOMOR_BAB[bab] || 6;
+  const subs = (v[bab] && v[bab].subs) || [];
+  const t = String(full || '');
+  const ada: string[] = [];
+  const belum: string[] = [];
+  subs.forEach((s, i) => {
+    const nomor = `${n}.${i + 1}`;
+    const re = new RegExp('^[\\s>#*]*' + n + '\\.' + (i + 1) + '[\\s.]', 'm');
+    (re.test(t) ? ada : belum).push(`${nomor} ${s.label}`);
+  });
+  const sisa = targetChars > 0 ? Math.max(1500, targetChars - t.replace(/\s/g, '').length) : 3000;
+  const ekor = t.split(/\s+/).slice(-90).join(' ');
+  return (
+    `LANJUTKAN penulisan ${((v[bab] && v[bab].judul) || bab).toUpperCase()} berikut ini.\n` +
+    `JANGAN menulis ulang dari awal dan JANGAN mengulang judul bab, sub-bab, tabel, atau paragraf yang SUDAH ada. Sambung mengalir tepat setelah potongan terakhir di bawah.\n` +
+    (ada.length ? `Sub-bab yang SUDAH ditulis (jangan diulang): ${ada.join('; ')}.\n` : '') +
+    (belum.length ? `Sub-bab yang MASIH perlu ditulis (lanjutkan berurutan, penomoran nyambung): ${belum.join('; ')}.\n` : '') +
+    `Target tambahan minimal ${sisa} karakter. Jangan berhenti sebelum sub-bab terakhir tuntas.\n\n` +
+    `POTONGAN TERAKHIR YANG SUDAH DITULIS (sambung tepat setelahnya, jangan diulang):\n...${ekor}\n`
+  );
+}
+
+/* =====================================================================
  * GUARDRAIL BAB IV (gap #5) — "no data → no Bab IV".
  * Sumber angka (prioritas): content.olahData → content.tabulasi → content.dataBab4.
  * ===================================================================== */
@@ -1380,10 +1430,10 @@ router.post('/:id/generate-bab-stream', requireAuthOrKey, async (req: AuthReques
     // hingga target (±5%) tercapai atau model menyerah (maks 4 sambungan).
     const targetChars = Number((babPrompt(bab, p, refs, ekstra).match(/minimal\s?([\d.,]+)\s?k[ae]rakter/)?.[1] || '').replace(/\D/g, '')) || 0;
     let lanjut = 0;
-    while (targetChars > 0 && full.replace(/\s/g, '').length < targetChars * 0.95 && lanjut < 4) {
-      const ekor = full.split(/\s+/).slice(-40).join(' ');
+    // Sambung HANYA bila struktur sub-bab wajib belum lengkap (anti-duplikasi).
+    while (lanjut < 4 && perluSambungBab(bab, p, full, targetChars)) {
       send('lanjut', { lanjut: lanjut + 1, targetChars: full.length });
-      const sambung = await generateContent(babPrompt(bab, p, refs, ekstra) + `\n\n=== LANJUTAN ===\nTeks di atas belum selesai (terpotong). LANJUTKAN langsung dari kalimat terakhir berikut, JANGAN mengulang bagian sebelumnya, tetap ikuti seluruh struktur/target kedalaman di atas:\n...${ekor}\n`, 2).catch(() => '');
+      const sambung = await generateContent(promptLanjutanBab(bab, p, full, targetChars), 2).catch(() => '');
       if (!sambung || sambung.trim().length < 50) break;
       lanjut++;
       full += '\n\n' + sambung;
@@ -1464,11 +1514,10 @@ router.post('/:id/jobs/bab', requireAuthOrKey, async (req: AuthRequest, res) => 
       // Sambung bila output terpotong dari target panjang.
       const targetChars = Number((babPrompt(bab, pr, refs, ekstra).match(/minimal\s?([\d.,]+)\s?k[ae]rakter/)?.[1] || '').replace(/\D/g, '')) || 0;
       let lanjut = 0;
-      while (targetChars > 0 && full.replace(/\s/g, '').length < targetChars * 0.95 && lanjut < 4) {
+      while (lanjut < 4 && perluSambungBab(bab, pr, full, targetChars)) {
         if (ctx.dibatal()) throw new Error('Tugas dibatalkan');
         ctx.set(30 + lanjut * 12, `Melanjutkan bagian ${lanjut + 1}...`);
-        const ekor = full.split(/\s+/).slice(-40).join(' ');
-        const sambung = await generateContent(babPrompt(bab, pr, refs, ekstra) + `\n\n=== LANJUTAN ===\nTeks di atas belum selesai (terpotong). LANJUTKAN langsung dari kalimat terakhir berikut, JANGAN mengulang bagian sebelumnya, tetap ikuti seluruh struktur/target kedalaman di atas:\n...${ekor}\n`, 2).catch(() => '');
+        const sambung = await generateContent(promptLanjutanBab(bab, pr, full, targetChars), 2).catch(() => '');
         if (!sambung || sambung.trim().length < 50) break;
         lanjut++;
         full += '\n\n' + sambung;
