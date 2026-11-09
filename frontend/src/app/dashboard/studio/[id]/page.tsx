@@ -15,6 +15,26 @@ const BABS = [
 
 const SUB_LAMPIRAN_BAWAAN = ['6.1 Kisi-Kisi Instrumen Penelitian', '6.2 Pernyataan Responden'];
 
+// Data lama menyimpan ABSTRAK + ABSTRACT dalam satu blok; pisahkan saat render.
+// Data baru menyimpan dua kolom terpisah (content.abstrak & content.abstract).
+function pisahAbstrakFE(t: string): { abstrak: string; abstract: string } {
+  const s = String(t || '').replace(/\r\n/g, '\n').trim();
+  if (!s) return { abstrak: '', abstract: '' };
+  const m = s.match(/(?:^|\n)[ \t]*=+[ \t]*ABSTRACT[ \t]*=+[ \t]*\n/i)
+    || s.match(/(?:^|\n)[ \t]*#{0,3}[ \t]*ABSTRACT\b[ \t]*:?[ \t]*\n/i);
+  if (m && m.index !== undefined) {
+    const potong = m.index + (m[0].startsWith('\n') ? 1 : 0);
+    return { abstrak: s.slice(0, potong).trim(), abstract: s.slice(m.index + m[0].length).trim() };
+  }
+  return { abstrak: s, abstract: '' };
+}
+
+const JENIS_FOTO_LAMPIRAN = [
+  { value: 'kisi_kisi', label: 'Kisi-Kisi Penelitian' },
+  { value: 'kuisioner', label: 'Pernyataan Kuisioner' },
+  { value: 'dokumentasi_penelitian', label: 'Dokumentasi Penelitian' },
+];
+
 /* Opsi dialog metodologi Bab III — paritas mantrariset (chunk 5702/7997) */
 type OpsiDesain = { label: string; fokus: string };
 const DESAIN_KUANTITATIF: OpsiDesain[] = [
@@ -141,6 +161,9 @@ const LUCIDE: Record<string, string> = {
   sparkles:
     '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path><path d="M20 3v4"></path><path d="M22 5h-4"></path><path d="M4 17v2"></path><path d="M5 18H3"></path>',
   plus: '<path d="M5 12h14"></path><path d="M12 5v14"></path>',
+  camera:
+    '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"></path><circle cx="12" cy="13" r="3"></circle>',
+  info: '<circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path>',
   settings:
     '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle>',
 };
@@ -218,6 +241,19 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   const [idForm, setIdForm] = useState({ nama: '', nim: '', jurusan: '', fakultas: '', kampus: '', pembimbing: '', kota: '', tahun: '' });
   const [idLoading, setIdLoading] = useState(false);
   const [idErr, setIdErr] = useState('');
+  // Setelan Naskah (paritas referensi): jumlah rumusan masalah & jatah referensi.
+  const [showSetelanNaskah, setShowSetelanNaskah] = useState(false);
+  const [setRumusan, setSetRumusan] = useState('');
+  const [setRefMode, setSetRefMode] = useState('sedang');
+  const [setNaskahLoading, setSetNaskahLoading] = useState(false);
+  // Foto dokumentasi lampiran (paritas referensi): select jenis + tambah/hapus foto.
+  const [fotoJenis, setFotoJenis] = useState('kisi_kisi');
+  const [fotoLoading, setFotoLoading] = useState(false);
+  const fotoRef = useRef<HTMLInputElement>(null);
+  // Data awal per bab ("Saran data / Tambah data awal") — konteks, tidak masuk naskah.
+  const [dataAwalDraft, setDataAwalDraft] = useState<Record<string, string>>({});
+  const [daBukaBab, setDaBukaBab] = useState('');
+  const [daLoading, setDaLoading] = useState(false);
   // Opsi A: unggah tabulasi .xlsx/.csv → angka Bab IV memakai data asli pengguna
   const [tabFile, setTabFile] = useState<File | null>(null);
   const [tabLoading, setTabLoading] = useState(false);
@@ -639,12 +675,104 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     setAbstrakLoading(true); setErr('');
     try {
       const r = await apiPost(`/api/projects/${id}/generate-abstrak`, {});
-      setProyek((p: any) => ({ ...p, content: { ...(p?.content || {}), abstrak: r.text } }));
+      setProyek((p: any) => ({ ...p, content: { ...(p?.content || {}), abstrak: r.abstrak ?? r.text ?? '', abstract: r.abstract ?? '' } }));
+      setPesan('Abstrak Indonesia & ABSTRACT tersimpan.');
     } catch (e: any) {
       setErr(e.message);
       if (isInsufficientCredits(e)) setNeedsTopup(true);
     }
     setAbstrakLoading(false);
+  }
+
+  /* ---------------- Setelan Naskah (jumlah rumusan masalah & jatah referensi) ---------------- */
+  function bukaSetelanNaskah() {
+    const it = proyek?.identitas || {};
+    setSetRumusan(String(it.rumusan || ''));
+    setSetRefMode(String(it.refMode || 'sedang'));
+    setShowSetelanNaskah((v) => !v);
+  }
+
+  async function simpanSetelanNaskah() {
+    if (setNaskahLoading) return;
+    setSetNaskahLoading(true); setErr('');
+    try {
+      const r = await apiPatch(`/api/projects/${id}/setelan-naskah`, { rumusan: setRumusan, refMode: setRefMode });
+      setProyek((p: any) => ({ ...p, identitas: { ...(p?.identitas || {}), rumusan: r.setelan.rumusan, refMode: r.setelan.refMode } }));
+      setPesan('Setelan naskah tersimpan — berlaku untuk bab yang ditulis atau ditulis ulang berikutnya.');
+    } catch (e: any) { setErr(e.message); }
+    setSetNaskahLoading(false);
+  }
+
+  /* ---------------- Data awal per bab ("Saran data" / "Tambah data awal") ---------------- */
+  function bukaDataAwal(bid: string) {
+    setDataAwalDraft((d) => ({ ...d, [bid]: String(proyek?.content?.dataAwal?.[bid] || '') }));
+    setDaBukaBab((cur) => (cur === bid ? '' : bid));
+  }
+
+  async function simpanDataAwal(bid: string) {
+    if (daLoading) return;
+    setDaLoading(true); setErr('');
+    try {
+      const r = await apiPatch(`/api/projects/${id}/data-awal`, { bab: bid, teks: dataAwalDraft[bid] || '' });
+      setProyek((p: any) => ({ ...p, content: { ...(p?.content || {}), dataAwal: r.dataAwal } }));
+      setPesan('Data awal tersimpan — dipakai sebagai konteks saat bab ini ditulis/ditulis ulang.');
+      setDaBukaBab('');
+    } catch (e: any) { setErr(e.message); }
+    setDaLoading(false);
+  }
+
+  /* ---------------- Foto dokumentasi lampiran ---------------- */
+  // Perkecil foto di browser (via canvas) → EXIF/GPS ikut terbuang, tanpa dependency server.
+  function kompresFoto(file: File): Promise<{ nama: string; dataUrl: string; w: number; h: number }> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new window.Image();
+        img.onload = () => {
+          try {
+            const maxW = 1100;
+            const skala = Math.min(1, maxW / Math.max(1, img.width));
+            const w = Math.max(1, Math.round(img.width * skala));
+            const h = Math.max(1, Math.round(img.height * skala));
+            const canvas = document.createElement('canvas');
+            canvas.width = w; canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) { reject(new Error('Canvas tidak tersedia')); return; }
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve({ nama: file.name.replace(/\.[^.]+$/, ''), dataUrl: canvas.toDataURL('image/jpeg', 0.72), w, h });
+          } catch (e) { reject(e as Error); }
+        };
+        img.onerror = () => reject(new Error('Gagal membaca gambar'));
+        img.src = String(reader.result || '');
+      };
+      reader.onerror = () => reject(new Error('Gagal membaca berkas'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function pilihFoto(e: any) {
+    const files = Array.from(e.target.files || []) as File[];
+    e.target.value = '';
+    const img = files.filter((f) => /^image\//.test(f.type) && /(jpe?g|png|webp)/i.test(f.type));
+    if (!img.length) { setErr('Pilih foto JPG, PNG, atau WebP.'); return; }
+    setFotoLoading(true); setErr('');
+    try {
+      const hasil: { nama: string; dataUrl: string; w: number; h: number }[] = [];
+      for (const f of img.slice(0, 10)) { try { hasil.push(await kompresFoto(f)); } catch { /* lewati yang rusak */ } }
+      if (!hasil.length) throw new Error('Tidak ada foto valid (JPG/PNG/WebP).');
+      const r = await apiPost(`/api/projects/${id}/lampiran/foto`, { jenis: fotoJenis, foto: hasil });
+      setProyek((p: any) => ({ ...p, content: { ...(p?.content || {}), lampiranFoto: r.semua } }));
+      setPesan(`${r.foto.length} foto ditambahkan.`);
+    } catch (ex: any) { setErr(ex.message); }
+    setFotoLoading(false);
+  }
+
+  async function hapusFoto(fotoId: string) {
+    setErr('');
+    try {
+      const r = await apiDelete(`/api/projects/${id}/lampiran/foto/${fotoId}`);
+      setProyek((p: any) => ({ ...p, content: { ...(p?.content || {}), lampiranFoto: r.semua } }));
+    } catch (ex: any) { setErr(ex.message); }
   }
 
   async function tambahSitasi() {
@@ -1451,8 +1579,13 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   // dalam satu "kertas", plus Lampiran dan Daftar Pustaka.
   const babIsi = BABS.filter((b) => b.id !== 'lampiran' && String(proyek?.content?.[b.id] || '').trim());
   const lampiranTeks = String(proyek?.content?.lampiran || '');
-  const abstrakTeks = String(proyek?.content?.abstrak || '');
-  const adaIsi = babIsi.length > 0 || !!lampiranTeks.trim() || !!abstrakTeks.trim();
+  const abstrakMentah = String(proyek?.content?.abstrak || '');
+  const abstractMentah = String(proyek?.content?.abstract || '');
+  const abstrakPisah = pisahAbstrakFE(abstrakMentah);
+  const abstrakTeks = abstractMentah.trim() ? abstrakMentah : abstrakPisah.abstrak;
+  const abstractTeks = abstractMentah.trim() ? abstractMentah : abstrakPisah.abstract;
+  const fotoLampiran: any[] = Array.isArray(proyek?.content?.lampiranFoto) ? proyek.content.lampiranFoto : [];
+  const adaIsi = babIsi.length > 0 || !!lampiranTeks.trim() || !!abstrakTeks.trim() || !!abstractTeks.trim();
   const tabulasiAda = Boolean(proyek?.content?.tabulasi);
   const dataBab4Ada = Boolean(proyek?.content?.dataBab4);
   // Guardrail Bab IV: generate ditahan sampai ada data (kecuali tahap proposal)
@@ -1600,6 +1733,122 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     </section>
   );
 
+  // Panel foto dokumentasi lampiran — paritas referensi (select jenis + Tambah foto).
+  const lampiranFotoPanel = (
+    <div className="mx-auto mt-6 max-w-2xl rounded-md border border-border-subtle bg-bg-surface p-4 font-sans sm:p-5">
+      <p className="text-sm font-semibold text-text-primary">Foto Dokumentasi Lampiran</p>
+      <p className="mt-0.5 text-xs leading-relaxed text-text-muted">Foto wawancara, observasi, atau dokumen penelitian — maks 30 foto per lampiran. Di Word setiap foto tercetak dengan keterangannya (mis. &quot;Gambar L6.1 Wawancara dengan kepala sekolah&quot;) sesuai urutan di sini.</p>
+      <label className="mt-3 block text-xs text-text-primary">
+        <span className="mb-1 block font-semibold">Masukkan ke lampiran</span>
+        <select
+          value={fotoJenis}
+          onChange={(e) => setFotoJenis(e.target.value)}
+          className="w-full cursor-pointer rounded-md border border-border-strong bg-bg-surface p-2 text-sm text-text-primary"
+          title="Pilih lampiran tujuan foto"
+        >
+          {JENIS_FOTO_LAMPIRAN.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+      </label>
+      <input ref={fotoRef} type="file" accept="image/jpeg,image/png,image/webp" multiple className="hidden" onChange={pilihFoto} />
+      <div className="mt-3">
+        <button onClick={() => fotoRef.current?.click()} disabled={fotoLoading} className="inline-flex items-center gap-2 rounded-lg border border-border-strong bg-bg-surface px-3 py-1.5 text-xs font-semibold text-text-primary hover:bg-bg-surface-hover disabled:opacity-50">
+          <Ico n="camera" /> {fotoLoading ? 'Mengunggah...' : 'Tambah foto'}
+        </button>
+        <p className="mt-1.5 text-[10.5px] leading-relaxed text-text-muted">JPG, PNG, atau WebP — boleh pilih beberapa sekaligus. Foto diperkecil otomatis dan data lokasi (GPS) di dalamnya dibuang.</p>
+      </div>
+      {fotoLampiran.length > 0 && (
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {fotoLampiran.map((f: any) => (
+            <figure key={f.id} className="group relative overflow-hidden rounded-md border border-border-subtle">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={f.dataUrl} alt={f.nama || 'Foto lampiran'} className="h-24 w-full object-cover" />
+              <figcaption className="truncate px-2 py-1 text-[10px] text-text-muted" title={`${f.nama}${f.jenis ? ` · ${JENIS_FOTO_LAMPIRAN.find((x) => x.value === f.jenis)?.label || ''}` : ''}`}>
+                {f.nama}{f.jenis ? ` · ${JENIS_FOTO_LAMPIRAN.find((x) => x.value === f.jenis)?.label || ''}` : ''}
+              </figcaption>
+              <button onClick={() => hapusFoto(f.id)} title="Hapus foto" className="absolute right-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-bold text-white opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100">×</button>
+            </figure>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  // Panel "Setelan naskah" — paritas referensi: atur jumlah rumusan masalah & jatah referensi.
+  const setelanNaskahPanel = showSetelanNaskah ? (
+    <div className="mx-auto w-full max-w-3xl px-4 pt-4 lg:px-8">
+      <div className="rounded-lg border border-border-subtle bg-bg-surface p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-sm font-bold text-text-primary">Setelan naskah</p>
+            <p className="mt-0.5 text-xs text-text-secondary">Berlaku untuk bab yang ditulis atau ditulis ulang sesudah ini — tulisan yang sudah ada tidak berubah sendiri.</p>
+          </div>
+          <button onClick={() => setShowSetelanNaskah(false)} className="rounded p-1 text-xs font-semibold text-text-muted hover:bg-bg-surface-hover">Tutup</button>
+        </div>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="block text-xs font-semibold text-text-primary">
+            Jumlah rumusan masalah
+            <select value={setRumusan} onChange={(e) => setSetRumusan(e.target.value)} className="mt-1 w-full rounded-lg border border-border-strong bg-bg-surface p-2 text-xs font-semibold text-text-primary">
+              <option value="">Otomatis (bawaan)</option>
+              {[1, 2, 3, 4, 5].map((n) => <option key={n} value={String(n)}>{n} butir</option>)}
+            </select>
+          </label>
+          <label className="block text-xs font-semibold text-text-primary">
+            Jumlah referensi
+            <select value={setRefMode} onChange={(e) => setSetRefMode(e.target.value)} className="mt-1 w-full rounded-lg border border-border-strong bg-bg-surface p-2 text-xs font-semibold text-text-primary">
+              <option value="sedikit">Sedikit</option>
+              <option value="sedang">Sedang (bawaan)</option>
+              <option value="banyak">Banyak</option>
+            </select>
+          </label>
+        </div>
+        <p className="mt-2 text-[11px] leading-relaxed text-text-muted">Kuantitatif bervariabel: satu butir per variabel bebas ditambah butir simultan bila diuji, supaya hipotesis, kuesioner, dan uji di Bab IV tetap sejalan. Jumlah referensi mengatur jatah rujukan BARU tiap bab (Sedikit ±60%, Banyak ±140% dari bawaan); Daftar Pustaka hanya memuat yang disitir.</p>
+        <div className="mt-3 flex justify-end">
+          <button onClick={simpanSetelanNaskah} disabled={setNaskahLoading} className="rounded-lg bg-brand-primary px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
+            {setNaskahLoading ? 'Menyimpan...' : 'Simpan setelan'}
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
+  // Panel "Saran data / Tambah data awal" per bab — konteks tambahan, tidak masuk naskah.
+  const panelSaranData = (bid: string) => (
+    <div className="mt-3 rounded-lg border border-amber-300/70 bg-amber-50/70 p-3 font-sans text-sm text-text-primary dark:border-amber-400/30 dark:bg-amber-400/10">
+      <div className="flex items-start gap-2">
+        <Ico n="info" className="mt-0.5 size-4 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold">Saran data (tidak masuk naskah)</p>
+          <p className="mt-0.5 text-xs leading-relaxed text-text-secondary">Bagian ini akan lebih kuat bila ditambah data pendukung (data instansi, statistik, atau hasil prasurvei) beserta sumber dan tahunnya.</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button onClick={() => bukaDataAwal(bid)} className={btnChip}>
+              <Ico n="plus" /> Tambah data awal
+            </button>
+            {!!String(proyek?.content?.dataAwal?.[bid] || '').trim() && daBukaBab !== bid && (
+              <span className="self-center text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">Data awal tersimpan ✓</span>
+            )}
+          </div>
+          {daBukaBab === bid && (
+            <div className="mt-2">
+              <textarea
+                rows={4}
+                value={dataAwalDraft[bid] ?? ''}
+                onChange={(e) => setDataAwalDraft((d) => ({ ...d, [bid]: e.target.value }))}
+                placeholder="Tempel data awalmu (boleh berupa tabel). Contoh: capaian target kerja dan hasil penilaian beberapa periode terakhir (sumber: laporan instansi atau prasurvei, tahun ...)."
+                className="w-full rounded-md border border-border-strong bg-bg-surface p-2 text-sm text-text-primary"
+              />
+              <div className="mt-2 flex gap-2">
+                <button onClick={() => simpanDataAwal(bid)} disabled={daLoading} className="rounded-lg bg-brand-primary px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50">
+                  {daLoading ? 'Menyimpan...' : 'Simpan data awal'}
+                </button>
+                <button onClick={() => setDaBukaBab('')} className={btnChip}>Batal</button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div className="flex h-full bg-bg-base">
       <aside className="hidden w-56 shrink-0 flex-col border-r border-border-subtle bg-bg-surface lg:flex lg:sticky lg:top-0 lg:h-full">
@@ -1699,6 +1948,14 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
             className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm font-semibold text-text-secondary transition-colors hover:bg-bg-surface-hover"
           >
             <Ico n="settings" className="size-4 shrink-0" />
+            Data Identitas
+          </button>
+          <button
+            onClick={bukaSetelanNaskah}
+            title="Atur jumlah rumusan masalah dan jumlah referensi"
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm font-semibold text-text-secondary transition-colors hover:bg-bg-surface-hover"
+          >
+            <Ico n="info" className="size-4 shrink-0" />
             Setelan Naskah
           </button>
         </nav>
@@ -1770,7 +2027,10 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                 <Ico n="shield" /> {sitasiLoading ? 'Memeriksa...' : 'Cek Sitasi'}
               </button>
               <button onClick={openSetelan} className={btnChip} title="Atur data identitas untuk halaman muka">
-                <Ico n="settings" /> Setelan
+                <Ico n="settings" /> Identitas
+              </button>
+              <button onClick={bukaSetelanNaskah} className={btnChip} title="Atur jumlah rumusan masalah dan jumlah referensi">
+                <Ico n="info" /> Setelan Naskah
               </button>
             </div>
             <p className="hidden truncate text-sm font-semibold text-text-secondary xl:block">{proyek?.judul}</p>
@@ -1778,7 +2038,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
               {text && (
                 <button onClick={downloadWord} className={`${btnChip} col-span-2`} title="Unduh naskah (.docx)"><Ico n="download" /> {proyek?.tahap === 'proposal' ? 'Unduh Proposal' : 'Unduh Word'}</button>
               )}
-              <button onClick={downloadRis} className={btnChip} title="Unduh Daftar Pustaka (.ris) — siap impor ke Mendeley/Zotero"><Ico n="download" /> RIS</button>
+              <button onClick={downloadRis} className={btnChip} title="Berkas .ris berisi referensi proyek untuk diimpor ke Mendeley/Zotero/EndNote — bukan untuk dibuka di Word"><Ico n="download" /> RIS (Mendeley)</button>
               <Link href="/dashboard/plagiasi" className={`${btnChip} inline-flex`} title="Cek Plagiasi"><Ico n="shield" /> Cek Plagiasi</Link>
               <button onClick={downloadPpt} disabled={pptLoading} className={btnChip} title="Buat slide presentasi (.pptx) dari isi proyek ini">
                 <Ico n="presentation" /> {pptLoading ? 'Membuat...' : 'PPT'}
@@ -1790,7 +2050,10 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                 <Ico n="help" /> {soalLoading ? 'Menyusun...' : 'Sidang'}
               </button>
               <button onClick={openSetelan} className={btnChip} title="Atur NIM, prodi, fakultas, universitas, dan pembimbing untuk halaman muka">
-                <Ico n="settings" /> Setelan Naskah
+                <Ico n="settings" /> Data Identitas
+              </button>
+              <button onClick={bukaSetelanNaskah} className={btnChip} title="Atur jumlah rumusan masalah dan jumlah referensi">
+                <Ico n="info" /> Setelan Naskah
               </button>
               <select value={nomor} onChange={(e) => setNomor(e.target.value)} className="rounded-lg border border-border-strong bg-bg-surface p-2 text-xs font-semibold text-text-primary" title="Format penomoran sub-bab">
                 <option value="angka">Nomor 1.1 / 1.1.1</option>
@@ -1812,6 +2075,8 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
             </div>
           </div>
         </div>
+
+        {setelanNaskahPanel}
 
         <div className="mx-auto w-full max-w-3xl space-y-4 p-4 lg:p-8">
           {err && <p className="text-sm text-accent-red">{err}</p>}
@@ -1919,6 +2184,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
             <button onClick={() => jalankanGenerate()} disabled={loading || jobAktif} className="bg-brand-primary text-white px-5 py-2.5 rounded-lg text-sm font-bold disabled:opacity-50">
               {loading ? 'Membuat…' : 'Generate Lampiran'}
             </button>
+            {lampiranFotoPanel}
           </div>
         )}
 
@@ -1934,7 +2200,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
         {/* Naskah: SATU dokumen penuh (paritas referensi) — semua bab yang sudah ada,
             Lampiran, dan Daftar Pustaka dirender menerus dalam satu "kertas". */}
         {adaIsi && (
-          <div id="dapus" className="mx-auto max-w-3xl rounded-md border border-border-subtle bg-white p-4 text-sm text-slate-900 shadow-sm sm:p-8 lg:p-14 dark:bg-bg-surface dark:text-text-primary" style={{ fontFamily: "'Times New Roman', Georgia, serif" }}>
+          <div id="dapus" className="mx-auto max-w-3xl rounded-md border border-border-subtle bg-white p-4 text-sm text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.05),0_2px_8px_rgba(15,23,42,0.06)] sm:p-8 lg:p-14 dark:bg-bg-surface dark:text-text-primary" style={{ fontFamily: "'Times New Roman', Georgia, serif" }}>
             {/* Banner penyelesaian (paritas referensi) — muncul saat kelima bab lengkap. */}
             {nBabSelesai >= 5 && (
               <div className="mb-6 rounded-lg border border-brand-primary/40 bg-brand-primary/5 p-4 text-center font-sans sm:p-6">
@@ -1953,10 +2219,15 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
             )}
             {frontMatter}
             {!!abstrakTeks.trim() && (
-              <section id="abstrak" className="scroll-mt-20">
-                <h2 className="mb-3 text-center text-lg font-bold">ABSTRAK &amp; ABSTRACT</h2>
-                <div className="whitespace-pre-wrap text-justify leading-relaxed">{abstrakTeks}</div>
-                <div className="mt-6 border-t border-border-subtle pt-6" />
+              <section id="abstrak" className="mt-8 scroll-mt-20 border-t border-border-subtle pt-8">
+                <h2 className="mb-3 text-center text-lg font-bold">ABSTRAK</h2>
+                <div className="whitespace-pre-wrap text-justify leading-relaxed">{abstrakTeks.replace(/^\s*={2,}\s*ABSTRACT\s*={2,}\s*[\s\S]*$/i, '').trim()}</div>
+              </section>
+            )}
+            {!!abstractTeks.trim() && (
+              <section id="abstract" className="mt-8 scroll-mt-20 border-t border-border-subtle pt-8">
+                <h2 className="mb-3 text-center text-lg font-bold">ABSTRACT</h2>
+                <div className="whitespace-pre-wrap text-justify leading-relaxed">{abstractTeks}</div>
               </section>
             )}
 
@@ -1968,6 +2239,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                   <h2 className="mb-3 text-center text-lg font-bold">{labelBab(b.id).toUpperCase()}</h2>
                 )}
                 {renderDoc(String(proyek?.content?.[b.id] || ''), b.id)}
+                {panelSaranData(b.id)}
                 <div className="mt-8 flex flex-col items-center gap-2 text-center">
                   <p className="text-xs text-text-secondary">Datanya salah atau hasilnya kurang tepat? Bab ini bisa ditulis ulang dari awal.</p>
                   <div className="flex flex-wrap justify-center gap-2">
@@ -1988,6 +2260,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                   <h2 className="mb-3 text-center text-lg font-bold">LAMPIRAN</h2>
                 )}
                 {renderDoc(lampiranTeks, 'lampiran')}
+                {lampiranFotoPanel}
                 <div className="mt-8 flex flex-col items-center gap-2 text-center">
                   <p className="text-xs text-text-secondary">Isi Lampiran bisa ditulis ulang tanpa memotong kredit.</p>
                   <button onClick={() => tulisUlang('lampiran')} disabled={loading || jobAktif} className={btnUtil}>
@@ -2000,6 +2273,11 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
             <section id="pustaka" className="group relative mt-8 scroll-mt-20 border-t border-border-subtle pt-8">
               <h2 className="mb-1 text-center text-lg font-bold">DAFTAR PUSTAKA</h2>
               <p className="mb-3 text-center text-xs text-text-muted">Klik sitasi biru di naskah untuk melompat ke entri ini.</p>
+              <div className="mb-4 flex justify-center font-sans">
+                <button onClick={downloadRis} className={btnChip} title="Unduh referensi yang dikutip di daftar ini (.ris) — tinggal impor ke Mendeley/Zotero">
+                  <Ico n="download" /> Unduh RIS (Mendeley/Zotero)
+                </button>
+              </div>
               {refs.length === 0 && <p className="text-center text-sm text-text-muted">Belum ada referensi. Unggah artikel sendiri atau generate bab dulu.</p>}
               <div className="space-y-2">
                 {refs.map((r: any, i: number) => (
@@ -2139,7 +2417,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => { if (!idLoading) setShowSetelan(false); }}>
             <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-bg-surface p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
               <div className="mb-3 flex items-center justify-between">
-                <h3 className="font-bold text-base text-text-primary">Setelan Naskah</h3>
+                <h3 className="font-bold text-base text-text-primary">Data Identitas</h3>
                 <button onClick={() => setShowSetelan(false)} disabled={idLoading} className="rounded p-1 text-xs font-semibold text-text-muted hover:bg-bg-surface-hover disabled:opacity-50">Tutup</button>
               </div>
               <p className="mb-3 text-xs text-text-secondary">Data ini mengisi sampul, Kata Pengantar, dan lembar persetujuan/pengesahan/pernyataan pada dokumen penuh. Tidak memakai kredit.</p>

@@ -120,6 +120,34 @@ try {
 
   r = await api('/api/projects/00000000-0000-0000-0000-000000000000/identitas', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nama: 'X' }) });
   cek('identitas: proyek tak dikenal → 404', r.status === 404, { status: r.status });
+
+  // Setelan Naskah (jumlah rumusan masalah + jatah referensi).
+  r = await api(`/api/projects/${id}/setelan-naskah`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rumusan: '3', refMode: 'banyak' }) });
+  cek('setelan naskah: simpan → 200', r.status === 200 && r.j.setelan?.rumusan === '3' && r.j.setelan?.refMode === 'banyak', { status: r.status, setelan: r.j.setelan });
+  r = await api(`/api/projects/${id}/setelan-naskah`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rumusan: '9' }) });
+  cek('setelan naskah: rumusan 9 → 400', r.status === 400, { status: r.status });
+  r = await api(`/api/projects/${id}/setelan-naskah`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refMode: 'wow' }) });
+  cek('setelan naskah: refMode tak dikenal → 400', r.status === 400, { status: r.status });
+
+  // Data awal per bab (konteks, tidak masuk naskah).
+  r = await api(`/api/projects/${id}/data-awal`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bab: 'bab1', teks: 'Data awal uji: 62% responden menyatakan ...' }) });
+  cek('data awal: simpan → 200', r.status === 200 && /62%/.test(r.j.dataAwal?.bab1 || ''), { status: r.status });
+  r = await api(`/api/projects/${id}/data-awal`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bab: 'bab99', teks: 'x' }) });
+  cek('data awal: bab tak dikenal → 400', r.status === 400, { status: r.status });
+
+  // Foto dokumentasi lampiran (data URL 1x1 PNG — tanpa AI).
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  r = await api(`/api/projects/${id}/lampiran/foto`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jenis: 'salah', foto: [{ nama: 'a', dataUrl: png }] }) });
+  cek('foto lampiran: jenis tak dikenal → 400', r.status === 400, { status: r.status });
+  r = await api(`/api/projects/${id}/lampiran/foto`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jenis: 'dokumentasi_penelitian', foto: [{ nama: 'Wawancara', dataUrl: png, w: 1, h: 1 }] }) });
+  const fotoId = r.j.foto?.[0]?.id;
+  cek('foto lampiran: tambah → 200 & tersimpan', r.status === 200 && !!fotoId && (r.j.semua || []).some((f) => f.id === fotoId), { status: r.status, id: fotoId });
+  const pgFoto = await api(`/api/projects/${id}`);
+  cek('foto lampiran: persist di proyek', (pgFoto.j.item?.content?.lampiranFoto || []).some((f) => f.id === fotoId), { n: (pgFoto.j.item?.content?.lampiranFoto || []).length });
+  r = await api(`/api/projects/${id}/lampiran/foto/${fotoId}`, { method: 'DELETE' });
+  cek('foto lampiran: hapus → 200', r.status === 200 && !(r.j.semua || []).some((f) => f.id === fotoId), { status: r.status });
+  r = await api(`/api/projects/${id}/lampiran/foto/tidak-ada`, { method: 'DELETE' });
+  cek('foto lampiran: hapus id tak dikenal → 404', r.status === 404, { status: r.status });
 } finally {
   const del = await fetch(`${BASE}/api/projects/${id}`, { method: 'DELETE', headers: H });
   log('cleanup', id, 'HTTP', del.status);

@@ -811,7 +811,7 @@ ATURAN KHUSUS (MUTLAK):
 3. DILARANG tag HTML (<br> dll) dan LaTeX ($…$).`;
 
 // Pilihan interaktif studio (paritas referensi): bagan Bab II + input metodologi Bab III
-type Ekstra = { bagan?: 'kirim' | 'ai'; baganTeks?: string; populasi?: string; takDiketahui?: boolean; desain?: string; software?: string };
+type Ekstra = { bagan?: 'kirim' | 'ai'; baganTeks?: string; populasi?: string; takDiketahui?: boolean; desain?: string; software?: string; rumusan?: number | string; refMode?: string };
 
 // Buang penanda tebal/italic markdown — SITASI melarang **bold**, tapi model kadang
 // tetap menulisnya (emphases nama dimensi/indikator); *italic* tunggal pun sempat
@@ -892,10 +892,54 @@ export const normalisasiBab = (t: string): string => rapikanPenomoran(buangDafta
   String(t || '').split('\n').map((b) => (b.includes('|') ? b : b.replace(/<br\s*\/?>/gi, '\n'))).join('\n'),
 )));
 
+// Pisahkan abstrak gabungan (Indonesia + Inggris) menjadi dua bagian — paritas
+// referensi yang menampilkan ABSTRAK dan ABSTRACT sebagai dua halaman terpisah.
+// Mendukung data lama yang masih menyimpan satu blok gabungan di content.abstrak.
+const bersihJudulAbstrak = (t: string): string =>
+  String(t || '')
+    .replace(/^\s*=+\s*(?:ABSTRAK|ABSTRACT)\s*=+\s*$/gim, '')
+    .replace(/^\s*#{0,3}\s*(?:ABSTRAK|ABSTRACT)\b\s*:?\s*$/gim, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+export const pisahAbstrak = (t: string): { abstrak: string; abstract: string } => {
+  const s = String(t || '').replace(/\r\n/g, '\n').trim();
+  if (!s) return { abstrak: '', abstract: '' };
+  const pola = [
+    /(?:^|\n)[ \t]*=+[ \t]*ABSTRACT[ \t]*=+[ \t]*\n/i,
+    /(?:^|\n)[ \t]*#{0,3}[ \t]*ABSTRACT\b[ \t]*:?[ \t]*\n/i,
+  ];
+  for (const re of pola) {
+    const m = s.match(re);
+    if (m && m.index !== undefined) {
+      const potong = m.index + (m[0].startsWith('\n') ? 1 : 0);
+      return {
+        abstrak: bersihJudulAbstrak(s.slice(0, potong)),
+        abstract: bersihJudulAbstrak(s.slice(m.index + m[0].length)),
+      };
+    }
+  }
+  return { abstrak: bersihJudulAbstrak(s), abstract: '' };
+};
+
 export function babPrompt(bab: string, p: any, refs: { doi: string; title: string; authors: string; year: string; url: string }[], ekstra: Ekstra = {}) {
   const style = p.citation_style || 'APA 7th';
   const lang = p.language || 'Indonesia';
-  const base = `Judul: ${p.judul}\nJenis: ${p.jenis}\nMetode: ${p.metode}\nBahasa penulisan: ${lang}\nGaya sitasi: ${style}\n${p.initial_data ? `Data awal penelitian: ${String(p.initial_data).slice(0, 1000)}\n` : ''}`;
+  // Setelan Naskah (paritas referensi): jumlah rumusan masalah & jatah referensi.
+  // Disimpan di identitas agar otomatis berlaku untuk setiap bab yang ditulis ulang.
+  const setRumusan = parseInt(String(ekstra.rumusan ?? p.identitas?.rumusan ?? ''), 10);
+  const setRefMode = String(ekstra.refMode ?? p.identitas?.refMode ?? '');
+  const setelanNote = [
+    setRumusan >= 1 && setRumusan <= 5
+      ? `Jumlah rumusan masalah/tujuan: TEPAT ${setRumusan} butir, selaras satu per satu dengan hipotesis & Bab III.\n`
+      : '',
+    setRefMode === 'sedikit' ? 'Jatah rujukan BARU per bab: SEDIKIT (±60% dari bawaan).\n'
+      : setRefMode === 'banyak' ? 'Jatah rujukan BARU per bab: BANYAK (±140% dari bawaan).\n' : '',
+  ].join('');
+  // Data awal dari penulis per bab ("Tambah data awal") — konteks, tidak masuk naskah.
+  const dataAwalBab = String((p.content?.dataAwal || {})[bab] || '').slice(0, 1500);
+  const dataAwalNote = dataAwalBab ? `Data awal dari penulis (konteks; jangan ditulis mentah-mentah): ${dataAwalBab}\n` : '';
+  const base = `Judul: ${p.judul}\nJenis: ${p.jenis}\nMetode: ${p.metode}\nBahasa penulisan: ${lang}\nGaya sitasi: ${style}\n${p.initial_data ? `Data awal penelitian: ${String(p.initial_data).slice(0, 1000)}\n` : ''}${setelanNote}${dataAwalNote}`;
   const ref = refBlock(refs, bab);
   const scopeNote = p.ref_scope && p.ref_scope !== 'umum' ? `Prioritaskan referensi ${p.ref_scope}.\n` : '';
   const outlineNote = p.custom_outline ? `Ikuti struktur bab kustom berikut (jangan pakai struktur standar):\n${String(p.custom_outline).slice(0, 2000)}\n` : '';
@@ -1830,6 +1874,101 @@ router.patch('/:id/identitas', requireAuthOrKey, async (req: AuthRequest, res) =
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
+// Setelan Naskah (paritas referensi): jumlah rumusan masalah + jatah referensi.
+// Berlaku untuk bab yang ditulis/ditulis ulang sesudah ini — tidak mengubah naskah lama.
+router.patch('/:id/setelan-naskah', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { data: p, error } = await db().from('projects').select('identitas').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    const b = req.body || {};
+    const rumusan = String(b.rumusan ?? '').trim();
+    if (rumusan && !/^[1-5]$/.test(rumusan)) return res.status(400).json({ error: 'rumusan harus 1-5 atau kosong' });
+    const refMode = String(b.refMode ?? 'sedang').trim();
+    if (!['sedikit', 'sedang', 'banyak'].includes(refMode)) return res.status(400).json({ error: 'refMode harus sedikit/sedang/banyak' });
+    const ident = { ...(p.identitas || {}), rumusan, refMode };
+    const { error: e2 } = await db().from('projects').update({ identitas: ident, updated_at: new Date().toISOString() }).eq('id', id);
+    if (e2) throw new Error(e2.message);
+    res.json({ ok: true, setelan: { rumusan, refMode } });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Tambah data awal per bab ("Saran data / Tambah data awal") — konteks tambahan
+// untuk generate/perkaya; TIDAK ditulis mentah ke naskah.
+router.patch('/:id/data-awal', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { data: p, error } = await db().from('projects').select('content').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    const bab = String(req.body?.bab || '');
+    if (!BAB_LIST.includes(bab)) return res.status(400).json({ error: 'bab tidak dikenal' });
+    const teks = String(req.body?.teks ?? '').slice(0, 4000).trim();
+    const content = { ...(p.content || {}) };
+    const semua = { ...(content.dataAwal || {}) };
+    if (teks) semua[bab] = teks; else delete semua[bab];
+    content.dataAwal = semua;
+    const { error: e2 } = await db().from('projects').update({ content, updated_at: new Date().toISOString() }).eq('id', id);
+    if (e2) throw new Error(e2.message);
+    res.json({ ok: true, dataAwal: semua });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Foto dokumentasi lampiran — disimpan sebagai data URL yang sudah diperkecil di
+// browser (EXIF/GPS ikut terbuang). Maks 30 foto per jenis lampiran.
+const JENIS_LAMPIRAN = ['kisi_kisi', 'kuisioner', 'dokumentasi_penelitian'];
+
+router.post('/:id/lampiran/foto', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { data: p, error } = await db().from('projects').select('content').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    const jenis = String(req.body?.jenis || '');
+    if (!JENIS_LAMPIRAN.includes(jenis)) return res.status(400).json({ error: 'jenis lampiran tidak dikenal' });
+    const masuk = Array.isArray(req.body?.foto) ? req.body.foto.slice(0, 10) : [];
+    if (!masuk.length) return res.status(400).json({ error: 'foto wajib diisi' });
+    const lama = Array.isArray(p.content?.lampiranFoto) ? p.content.lampiranFoto : [];
+    const perJenis = lama.filter((f: any) => f?.jenis === jenis).length;
+    const baru: any[] = [];
+    for (const f of masuk) {
+      const dataUrl = String(f?.dataUrl || '');
+      if (!/^data:image\/(?:jpeg|jpg|png|webp);base64,/i.test(dataUrl)) continue;
+      if (dataUrl.length > 2_600_000) continue; // ≈1,9 MB — sudah diperkecil di browser
+      if (perJenis + baru.length >= 30) break;
+      baru.push({
+        id: `f${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
+        jenis,
+        nama: String(f?.nama || 'Dokumentasi').replace(/\s+/g, ' ').trim().slice(0, 120),
+        caption: String(f?.caption || '').replace(/\s+/g, ' ').trim().slice(0, 160),
+        dataUrl,
+        w: Math.max(1, Math.min(4000, parseInt(String(f?.w || 0), 10) || 0)),
+        h: Math.max(1, Math.min(4000, parseInt(String(f?.h || 0), 10) || 0)),
+      });
+    }
+    if (!baru.length) return res.status(400).json({ error: 'tidak ada foto valid (JPG/PNG/WebP, maks 30 per lampiran)' });
+    const semua = [...lama, ...baru];
+    const content = { ...(p.content || {}), lampiranFoto: semua };
+    const { error: e2 } = await db().from('projects').update({ content, updated_at: new Date().toISOString() }).eq('id', id);
+    if (e2) throw new Error(e2.message);
+    res.json({ ok: true, foto: baru, semua });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+router.delete('/:id/lampiran/foto/:fotoId', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const fotoId = String(req.params.fotoId);
+    const { data: p, error } = await db().from('projects').select('content').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    const lama = Array.isArray(p.content?.lampiranFoto) ? p.content.lampiranFoto : [];
+    const semua = lama.filter((f: any) => f?.id !== fotoId);
+    if (semua.length === lama.length) return res.status(404).json({ error: 'Foto tidak ditemukan' });
+    const content = { ...(p.content || {}), lampiranFoto: semua };
+    const { error: e2 } = await db().from('projects').update({ content, updated_at: new Date().toISOString() }).eq('id', id);
+    if (e2) throw new Error(e2.message);
+    res.json({ ok: true, semua });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
 /* Opsi A — upload tabulasi Bab IV (.xlsx/.xls/.csv, maks 8 MB) → semua sheet
  * dikonversi CSV dan disimpan di content.tabulasi (kunci khusus — PATCH /content
  * memakai normalisasiBab yang bisa merusak CSV, jadi lewat endpoint tersendiri). */
@@ -2644,12 +2783,17 @@ router.post('/:id/generate-abstrak', requireAuthOrKey, async (req: AuthRequest, 
       if (e.code === 'INSUFFICIENT_CREDITS') return res.status(402).json({ error: e.message, remaining: e.remaining });
       throw e;
     }
-    const text = await generateContent(
-      `Susun ABSTRAK (Indonesia, 1 paragraf 150-200 kata + 3-5 kata kunci urut abjad) dan ABSTRACT (Inggris, terjemahan setara) untuk karya: ${pr.judul}. Metode: ${pr.metode}. Isi: ${(pr.content?.bab1 || '').slice(0, 2000)}`
+    const teksGabungan = await generateContent(
+      `Susun DUA bagian terpisah untuk karya: ${pr.judul}. Metode: ${pr.metode}. Isi: ${(pr.content?.bab1 || '').slice(0, 2000)}\n\n` +
+      `Bagian 1 = ABSTRAK bahasa Indonesia: 1 paragraf 150-200 kata, diakhiri baris "Kata kunci: ..." (3-5 kata kunci urut abjad).\n` +
+      `Bagian 2 = ABSTRACT bahasa Inggris: terjemahan setara, diakhiri baris "Keywords: ...".\n\n` +
+      `Pisahkan kedua bagian HANYA dengan satu baris penanda PERSIS berikut (tanpa teks lain di baris itu):\n===ABSTRACT===\n` +
+      `Jangan tulis judul "ABSTRAK"/"ABSTRACT" di dalam teks — judul sudah dibuat sistem.`
     );
-    const content = { ...(pr.content || {}), abstrak: text };
+    const { abstrak, abstract } = pisahAbstrak(teksGabungan);
+    const content = { ...(pr.content || {}), abstrak: abstrak || teksGabungan.trim(), abstract };
     await db().from('projects').update({ content, updated_at: new Date().toISOString() }).eq('id', id);
-    res.json({ text });
+    res.json({ text: content.abstrak, abstrak: content.abstrak, abstract: content.abstract });
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
@@ -3427,13 +3571,19 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
     );
     pushFront();
 
+    // Abstrak bisa berasal dari data lama (gabungan ID+EN) atau data baru (dua kolom).
+    const absPisah = pisahAbstrak(pr.content?.abstrak || '');
+    const abstrakId = String(absPisah.abstrak || '').trim();
+    const abstractEn = String(pr.content?.abstract || absPisah.abstract || '').trim();
+
     H(1, 'ABSTRAK');
-    if (pr.content?.abstrak) paras(pr.content.abstrak);
+    if (abstrakId) paras(abstrakId);
     else paras('Abstrak dibuat setelah penelitian selesai. Lanjutkan ke Bab IV–V lebih dulu; abstrak lalu tergenerate otomatis. Bisa juga ditulis sendiri — klik teks ini untuk mengetik.');
     pushFront();
 
     H(1, 'ABSTRACT');
-    paras('The abstract is written after the research is completed. Continue to Chapters IV-V first; the abstract will then be generated automatically. You can also write it yourself — click this text to type.');
+    if (abstractEn) paras(abstractEn);
+    else paras('The abstract is written after the research is completed. Continue to Chapters IV-V first; the abstract will then be generated automatically. You can also write it yourself — click this text to type.');
     pushFront();
 
     const tocHint = () => C.push(new Paragraph({ children: [new TextRun({ text: CATATAN_FIELD, font: TNR, italics: true, color: '808080', size: 24 })] }));
@@ -3485,6 +3635,47 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
     }
 
     if (pr.content?.lampiran) await isiBab('lampiran');
+
+    // Foto dokumentasi lampiran (paritas referensi) — dicetak setelah teks lampiran,
+    // dikelompokkan per jenis, dengan keterangan bernomor "Gambar L6.n".
+    const fotoLampiran = (Array.isArray(pr.content?.lampiranFoto) ? pr.content.lampiranFoto : [])
+      .filter((f: any) => typeof f?.dataUrl === 'string' && f.dataUrl.startsWith('data:image/'));
+    if (fotoLampiran.length) {
+      const urutJenis = ['kisi_kisi', 'kuisioner', 'dokumentasi_penelitian'];
+      const judulJenis: Record<string, string> = {
+        kisi_kisi: 'Kisi-Kisi Penelitian',
+        kuisioner: 'Pernyataan Kuisioner',
+        dokumentasi_penelitian: 'Dokumentasi Penelitian',
+      };
+      let nFoto = 0;
+      for (const jenis of urutJenis) {
+        const grup = fotoLampiran.filter((f: any) => f.jenis === jenis);
+        if (!grup.length) continue;
+        H(2, judulJenis[jenis]);
+        for (const f of grup) {
+          nFoto++;
+          try {
+            const b64 = String(f.dataUrl).split(',')[1] || '';
+            if (!b64) continue;
+            const wAsli = parseInt(String(f.w || 0), 10) || 4;
+            const hAsli = parseInt(String(f.h || 0), 10) || 3;
+            const lebar = 400;
+            const tinggi = Math.max(120, Math.round((lebar * hAsli) / Math.max(1, wAsli)));
+            C.push(new Paragraph({
+              alignment: AlignmentType.CENTER,
+              spacing: { before: 120, after: 60, line: 240 },
+              children: [new ImageRun({ data: Buffer.from(b64, 'base64'), transformation: { width: lebar, height: tinggi } })],
+            }));
+            C.push(new Paragraph({
+              alignment: AlignmentType.CENTER,
+              spacing: { before: 0, after: 180, line: 240 },
+              children: [new TextRun({ text: `Gambar L6.${nFoto} ${f.caption || f.nama || 'Dokumentasi penelitian'}`, font: TNR, size: 20, italics: true })],
+            }));
+          } catch { /* foto rusak — lewati, jangan gagalkan ekspor */ }
+        }
+      }
+    }
+
     const isi: any[] = [...C.splice(0, C.length)];
 
     /* ---------------- Footer: PAGE + disclaimer AI (italik abu 6pt) ---------------- */

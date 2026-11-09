@@ -93,3 +93,28 @@ dibandingkan studio lokal `http://localhost:3000/dashboard/studio/57fa4d8f-7f22-
 - Merender semua bab menambah beban DOM; perlu `useMemo` per bab dan hindari re-render saat stream berjalan.
 - Front matter butuh data yang belum ada di `identitas` (saat ini hanya `{ nama: "JARSYAH" }`).
 - `Ringkas`/`Penjelasan` menambah permukaan biaya kredit; perlu keputusan aturan kredit sebelum implementasi.
+
+### P3 — menutup seluruh gap paritas (9 Nov 2026)
+10. **ABSTRAK & ABSTRACT dua halaman**: `POST /:id/generate-abstrak` kini menghasilkan dua bagian
+    (penanda `===ABSTRACT===`) → disimpan di `content.abstrak` (ID) + `content.abstract` (EN); frontend
+    merender dua `<h2>` terpisah (`#abstrak`, `#abstract`) dan ekspor DOCX memakainya. Data lama yang
+    masih satu blok dipisah otomatis (`pisahAbstrak`).
+11. **Select lampiran + foto dokumentasi**: panel "Foto Dokumentasi Lampiran" (select *Kisi-Kisi
+    Penelitian / Pernyataan Kuisioner / Dokumentasi Penelitian* + tombol *Tambah foto*) di dalam bagian
+    LAMPIRAN. Foto diperkecil di browser (canvas → JPEG, EXIF/GPS terbuang), disimpan sebagai data URL
+    (`content.lampiranFoto`, maks 30/jenis), tampil sebagai thumbnail, dan dicetak di DOCX dengan
+    keterangan `Gambar L6.n`. Endpoint: `POST`/`DELETE /:id/lampiran/foto`.
+12. **Saran data / Tambah data awal** per bab (panel amber "Saran data (tidak masuk naskah)"):
+    `PATCH /:id/data-awal` menyimpan `content.dataAwal[bab]` yang dipakai sebagai konteks pada
+    `babPrompt` (tidak ditulis mentah ke naskah).
+13. **Setelan Naskah (semantik benar)**: panel inline "Setelan naskah" — *Jumlah rumusan masalah*
+    (Otomatis/1–5 butir) + *Jumlah referensi* (Sedikit/Sedang/Banyak); `PATCH /:id/setelan-naskah`
+    menyimpan ke `identitas` dan `babPrompt` otomatis memakainya. Form data identitas (NIM/prodi/
+    fakultas/kampus/pembimbing) di-*rename* menjadi **Data Identitas** agar tidak tumpang tindih.
+14. **Label minor**: "RIS" → "RIS (Mendeley)"; ditambah "Unduh RIS (Mendeley/Zotero)" di bagian
+    DAFTAR PUSTAKA.
+15. **Tipografi**: bayangan kertas disamakan dengan referensi (layered `0 1px 2px` + `0 2px 8px`);
+    H2 18 px bold center + Times New Roman sudah setara.
+
+Sisa beda yang bersifat *jalur UX* (bukan fungsi): di referensi PPT/Simulasi Sidang/Cek Plagiasi
+dibuka sebagai halaman menu, di studio lokal sebagian berupa tombol/modal inline — fungsinya setara.
