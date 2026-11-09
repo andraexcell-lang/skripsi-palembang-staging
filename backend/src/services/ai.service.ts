@@ -363,7 +363,10 @@ export const generateContentStream = async function* (prompt: string): AsyncGene
   throw new Error(last?.message || "Failed to generate content");
 };
 
-export const generateContent = async (prompt: string, retries = 2): Promise<string> => {
+// Jalur non-stream murni — disimpan sebagai cadangan. Sebagian gateway AI
+// menggantung (HeadersTimeout) atau membalas body gaya SSE untuk permintaan
+// non-stream, jadi jalur ini TIDAK lagi dipakai sebagai pilihan utama.
+const teksNonStream = async (prompt: string, retries = 2): Promise<string> => {
   let last: any;
   const total = () => Math.max(entriAktif().length, 1) * 2;
   for (let i = 0; i < total() && i < retries + total(); i++) {
@@ -419,4 +422,19 @@ export const generateContent = async (prompt: string, retries = 2): Promise<stri
   }
   console.error("Error calling Gemini API:", last);
   throw new Error(last?.message || "Failed to generate content");
+};
+
+// Ambil teks jawaban (API non-stream untuk pemanggil). Gateway OpenAI-compatible
+// terbukti jauh lebih andal lewat streaming (header cepat, tak menggantung), jadi
+// kumpulkan dulu lewat generateContentStream; hanya bila kosong/gagal, baru jatuh
+// ke jalur non-stream.
+export const generateContent = async (prompt: string, retries = 2): Promise<string> => {
+  let out = "";
+  try {
+    for await (const t of generateContentStream(prompt)) out += t;
+  } catch (e) {
+    if (!out.trim()) return teksNonStream(prompt, retries);
+    throw e;
+  }
+  return out.trim() ? out : teksNonStream(prompt, retries);
 };
