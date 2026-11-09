@@ -3912,6 +3912,102 @@ router.post('/:id/perkaya', requireAuthOrKey, async (req: AuthRequest, res) => {
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
+// Ringkas satu sub-bab: isi lama DIGANTI versi lebih padat (1 kredit, admin gratis).
+// Berbeda dari Perkaya yang hanya menambah paragraf baru.
+router.post('/:id/ringkas', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { bab, judul } = req.body || {};
+    if (!BAB_LIST.includes(bab)) return res.status(400).json({ error: 'bab tidak dikenal' });
+    if (!judul || String(judul).length > 160) return res.status(400).json({ error: 'judul sub-bab tidak valid' });
+    const { data: pr, error } = await db().from('projects').select('*').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !pr) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    const teks = String((pr.content || {})[bab] || '');
+    if (!teks) return res.status(400).json({ error: 'Bab ini belum digenerate.' });
+    const re = reJudulSub(judul);
+    const isiLama = ambilBagian(teks, re);
+    if (!isiLama) return res.status(400).json({ error: `Sub-bab "${judul}" tidak ditemukan di naskah.` });
+    if (isiLama.length < 400) return res.status(400).json({ error: 'Sub-bab ini sudah cukup ringkas.' });
+
+    const { plan } = await getBalance(req.userId!);
+    if (plan !== 'admin') {
+      try {
+        await consumeCredits(req.userId!, 'ringkas', `proyek:${id}:ringkas:${bab}`);
+      } catch (e: any) {
+        if (e.code === 'INSUFFICIENT_CREDITS') return res.status(402).json({ error: e.message, remaining: e.remaining });
+        throw e;
+      }
+    }
+
+    const target = Math.max(600, Math.round(isiLama.length * 0.55));
+    let hasil = '';
+    try {
+      hasil = await generateContent(
+        `Kamu meringkas sub-bab "${judul}" (${NAMA_BAB[bab]}) dari skripsi berikut.\n` +
+        `Judul: ${pr.judul}\nMetode: ${pr.metode}\nBahasa: ${pr.language || 'Indonesia'}\n\n` +
+        `ISI SUB-BAB SEKARANG (${isiLama.length} karakter):\n${isiLama}\n\n` +
+        `Tulis VERSI RINGKAS yang menggantikan isi di atas, target sekitar ${target} karakter (45–60% panjang aslinya). ` +
+        `WAJIB dipertahankan: seluruh sitasi (Penulis, Tahun) yang ada, angka/temuan penting, dan alur argumen utama. ` +
+        `Jangan menambah klaim, data, atau sitasi baru. Jangan menulis judul sub-bab atau penomoran. ` +
+        `Gaya akademis Indonesia, paragraf rapi tanpa markdown.`
+      );
+    } catch (e: any) {
+      if (plan !== 'admin') await addCreditsRefund(req.userId!, 'ringkas', `refund:${id}:ringkas-gagal`);
+      return res.status(502).json({ error: e.message || 'Gagal meringkas sub-bab. Kreditmu dikembalikan.' });
+    }
+
+    const ringkasBersih = String(hasil || '').trim();
+    if (!ringkasBersih) {
+      if (plan !== 'admin') await addCreditsRefund(req.userId!, 'ringkas', `refund:${id}:ringkas-kosong`);
+      return res.status(502).json({ error: 'Hasil kosong. Kreditmu dikembalikan.' });
+    }
+    if (ringkasBersih.length >= isiLama.length) {
+      if (plan !== 'admin') await addCreditsRefund(req.userId!, 'ringkas', `refund:${id}:ringkas-takpendek`);
+      return res.status(502).json({ error: 'Hasil tidak lebih pendek dari aslinya. Kreditmu dikembalikan — coba lagi.' });
+    }
+    const baru = normalisasiBab(gantiBagian(teks, re, ringkasBersih) || '');
+    if (!baru) {
+      if (plan !== 'admin') await addCreditsRefund(req.userId!, 'ringkas', `refund:${id}:ringkas-gagal`);
+      return res.status(502).json({ error: 'Gagal menyisipkan ringkasan. Kreditmu dikembalikan.' });
+    }
+    await db().from('projects').update({ content: { ...pr.content, [bab]: baru }, updated_at: new Date().toISOString() }).eq('id', id);
+    const { credits } = await getBalance(req.userId!);
+    res.json({ ok: true, content: baru, sebelum: isiLama.length, sesudah: ringkasBersih.length, sisaKredit: credits });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+// Penjelasan sub-bab (baca-saja): apa isinya, kaitannya dengan alur skripsi,
+// istilah kunci, dan kemungkinan pertanyaan penguji. TIDAK mengubah naskah & gratis.
+router.post('/:id/penjelasan', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { bab, judul } = req.body || {};
+    if (!BAB_LIST.includes(bab)) return res.status(400).json({ error: 'bab tidak dikenal' });
+    if (!judul || String(judul).length > 160) return res.status(400).json({ error: 'judul sub-bab tidak valid' });
+    const { data: pr, error } = await db().from('projects').select('*').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !pr) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    const teks = String((pr.content || {})[bab] || '');
+    if (!teks) return res.status(400).json({ error: 'Bab ini belum digenerate.' });
+    const isi = ambilBagian(teks, reJudulSub(judul));
+    if (!isi) return res.status(400).json({ error: `Sub-bab "${judul}" tidak ditemukan di naskah.` });
+
+    const hasil = await generateContent(
+      `Kamu dosen pembimbing skripsi yang menjelaskan satu sub-bab kepada mahasiswa.\n` +
+      `Judul skripsi: ${pr.judul}\nMetode: ${pr.metode}\nBagian: ${NAMA_BAB[bab]} — ${judul}\n\n` +
+      `ISI SUB-BAB:\n${isi.slice(0, 9000)}\n\n` +
+      `Tulis penjelasan dalam Bahasa Indonesia, teks biasa bernomor 1–5 (tanpa markdown tebal):\n` +
+      `1. Inti isi sub-bab ini dalam 2–3 kalimat.\n` +
+      `2. Perannya dalam alur skripsi (kaitannya dengan rumusan masalah/hipotesis/bab lain).\n` +
+      `3. Istilah atau konsep kunci yang wajib dipahami (jelaskan singkat).\n` +
+      `4. Dua atau tiga pertanyaan yang mungkin diajukan penguji tentang bagian ini, beserta jawaban singkatnya.\n` +
+      `5. Satu atau dua saran perbaikan yang konkret.\n` +
+      `Jangan mengubah atau menulis ulang naskah. Jangan mengarang angka atau sitasi baru.`
+    );
+
+    res.json({ ok: true, penjelasan: String(hasil || '').trim() });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
 // Hapus satu sub-bab dari naskah (gratis — persis seperti referensi)
 router.post('/:id/sub-bab/hapus', requireAuthOrKey, async (req: AuthRequest, res) => {
   try {

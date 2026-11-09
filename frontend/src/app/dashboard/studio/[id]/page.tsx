@@ -185,8 +185,9 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   // Tinjau Hasil
   const [tinjauLoading, setTinjauLoading] = useState(false);
   const [tinjau, setTinjau] = useState<any>(null);
-  // Perkaya sub-bab + pesan sukses
-  const [perkayaLoading, setPerkayaLoading] = useState(false);
+  // Aksi sub-bab (Perkaya / Ringkas / Penjelasan) + pesan sukses
+  const [subLoading, setSubLoading] = useState<{ bab: string; judul: string; aksi: 'perkaya' | 'ringkas' | 'penjelasan' } | null>(null);
+  const [penjelasan, setPenjelasan] = useState<{ bab: string; judul: string; teks: string } | null>(null);
   const [pesan, setPesan] = useState('');
   // Disclaimer mobile: Lihat / Tutup
   const [discOpen, setDiscOpen] = useState(false);
@@ -216,7 +217,9 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   const [dataLoading, setDataLoading] = useState(false);
   const [dataMsg, setDataMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // Editor inline per paragraf (paritas referensi): klik → textarea, simpan saat blur
+  // Editor inline per paragraf (paritas referensi): klik → textarea, simpan saat blur.
+  // `editBab` diperlukan karena dokumen penuh merender semua bab sekaligus.
+  const [editBab, setEditBab] = useState<string | null>(null);
   const [editIdx, setEditIdx] = useState<number | null>(null);
   const [editVal, setEditVal] = useState('');
   const [editSaving, setEditSaving] = useState(false);
@@ -266,14 +269,15 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   }
 
   /* ---------------- Editor inline per paragraf (paritas referensi) ---------------- */
-  function mulaiEdit(idx: number, nilai: string) {
+  function mulaiEdit(idx: number, nilai: string, bab = active) {
     setErr('');
+    setEditBab(bab);
     setEditIdx(idx);
     setEditVal(nilai);
   }
 
-  async function simpanEdit(idx: number, nilai: string) {
-    const lama = String(proyek?.content?.[active] ?? '');
+  async function simpanEdit(idx: number, nilai: string, bab = editBab || active) {
+    const lama = String(proyek?.content?.[bab] ?? '');
     const baris = lama.split('\n');
     if ((baris[idx] ?? '') === nilai) return; // tak ada perubahan → tak usah kirim
     const sebelum = baris[idx] ?? '';
@@ -281,11 +285,12 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     const baru = baris.join('\n');
     setEditSaving(true);
     try {
-      await apiPatch(`/api/projects/${id}/content`, { key: active, text: baru });
-      setProyek((p: any) => ({ ...p, content: { ...(p?.content || {}), [active]: baru } }));
+      await apiPatch(`/api/projects/${id}/content`, { key: bab, text: baru });
+      setProyek((p: any) => ({ ...p, content: { ...(p?.content || {}), [bab]: baru } }));
     } catch (e: any) {
       setErr(`Gagal menyimpan perubahan: ${e.message}`);
       // kembalikan teks editor agar pengguna tak kehilangan ketikan
+      setEditBab(bab);
       setEditIdx(idx);
       setEditVal(sebelum);
     } finally {
@@ -293,7 +298,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     }
   }
 
-  function renderDoc(body: string) {
+  function renderDoc(body: string, babKey: string) {
     const lines = body.split('\n');
     const awal: any[] = [];
     const bagian: { raw: string; anak: any[] }[] = [];
@@ -306,8 +311,8 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     // penghitung tabel, judul sub-bab aktif (fallback judul caption), dan judul
     // objek tertunda dari baris "Judul Tabel:/Gambar:".
     const NO_BAB: Record<string, number> = { bab1: 1, bab2: 2, bab3: 3, bab4: 4, bab5: 5 };
-    const lampiranAktif = active === 'lampiran';
-    const noBab = NO_BAB[active] || 0; // konstan per tab (satu renderDoc = satu bab)
+    const lampiranAktif = babKey === 'lampiran';
+    const noBab = NO_BAB[babKey] || 0; // konstan per bab (satu renderDoc = satu bab)
     let nTabel = 0, judulAktif = '', judulObjek = '';
     // Label tebal tanpa nomor (paritas template; regex disalin dari ekspor DOCX) —
     // "Definisi Konseptual", "Kuesioner Variabel X", "Petunjuk Pengisian", dst.
@@ -419,12 +424,12 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
       if (dt.length < 160 && /^(BAB\s+[IVX0-9]+(\s+.*)?|DAFTAR PUSTAKA|ABSTRAK|ABSTRACT|KATA PENGANTAR|DAFTAR ISI|DAFTAR TABEL|LEMBAR .*)$/i.test(dt)) {
         // Judul bab: "BAB I" ATAU "BAB II TINJAUAN PUSTAKA" → tebal rata tengah
         // (sebelumnya hanya "BAB X" murni yang match — judul satubar dianggap paragraf)
-        target.push(<h3 key={i} className="text-center font-bold text-base mt-6 mb-3">{dt}</h3>);
+        target.push(<h2 key={i} className="text-center font-bold text-lg mt-6 mb-3 scroll-mt-24">{dt}</h2>);
         baruBab = /^BAB\s+[IVX0-9]+/i.test(dt);
         resetDaftar(); // judul bab memutus rentetan daftar → penomoran mulai blok baru
       } else if (baruBab && !/^\d/.test(dt) && dt.length < 80 && dt === dt.toUpperCase() && /[A-Z]{3,}/.test(dt)) {
         // Nama bab dua baris ("BAB I" ⏎ "PENDAHULUAN") → judul kedua, tebal rata tengah
-        target.push(<h3 key={`bab-nama-${i}`} className="text-center font-bold text-base mt-0 mb-3">{dt}</h3>);
+        target.push(<h2 key={`bab-nama-${i}`} className="text-center font-bold text-lg mt-0 mb-3">{dt}</h2>);
         baruBab = false;
       } else if (/^\d+\.\d+\.?\s+\S/.test(dt)) {
         // Sub-bab baru (boleh "1.1 Judul" atau "1.1. Judul") → kelompok sendiri untuk kontrol Perkaya / Hapus
@@ -433,7 +438,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
         bagian.push({ raw: dt, anak: [] });
         target = bagian[bagian.length - 1].anak;
         resetDaftar(); // sub-bab baru memutus rentetan daftar → penomoran mulai blok baru
-      } else if (editIdx === i) {
+      } else if (editIdx === i && editBab === babKey) {
         // Editor inline (paritas referensi): textarea + petunjuk Markdown, simpan saat blur
         baruBab = false;
         target.push(
@@ -442,7 +447,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
               value={editVal}
               autoFocus
               onChange={(e) => setEditVal(e.target.value)}
-              onBlur={() => { const idx = editIdx; const nilai = editVal; setEditIdx(null); simpanEdit(idx, nilai); }}
+              onBlur={() => { const idx = editIdx; const nilai = editVal; setEditIdx(null); setEditBab(null); simpanEdit(idx, nilai, babKey); }}
               ref={(el) => { if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; } }}
               className="w-full resize-none overflow-hidden rounded-md border border-brand-primary/40 bg-brand-primary/5 p-3 font-sans text-sm leading-relaxed text-text-primary focus:outline-none focus:ring-1 focus:ring-brand-primary"
               style={{ minHeight: '6rem' }}
@@ -478,7 +483,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
         target.push(
           <p
             key={`list-${idxL}`}
-            onClick={(e) => { if ((e.target as HTMLElement).closest('a')) return; mulaiEdit(idxL, lines[idxL]); }}
+            onClick={(e) => { if ((e.target as HTMLElement).closest('a')) return; mulaiEdit(idxL, lines[idxL], babKey); }}
             style={{ paddingLeft: `${1 + lvl * 1.5}rem` }}
             className={`cursor-text -mx-1 mb-1 rounded-md px-1 text-justify leading-relaxed transition-colors hover:bg-brand-primary/5${tebalItem ? ' font-semibold' : ''}`}
           >
@@ -506,7 +511,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
         target.push(
           <p
             key={idx}
-            onClick={(e) => { if ((e.target as HTMLElement).closest('a')) return; mulaiEdit(idx, lines[idx]); }}
+            onClick={(e) => { if ((e.target as HTMLElement).closest('a')) return; mulaiEdit(idx, lines[idx], babKey); }}
             className={kelas}
           >
             {renderSitasi(teks, `l${idx}-`)}
@@ -521,20 +526,39 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
         {bagian.map((b, bi) => (
           <section key={`sec-${bi}`} className="group/sec">
             <div className="mt-5 mb-2 flex items-start gap-2">
-              <h4 className="flex-1 font-bold text-sm">{fmtHeading(b.raw)}</h4>
+              <h3 className="flex-1 text-sm font-semibold leading-snug text-text-primary">{fmtHeading(b.raw)}</h3>
               <button
                 type="button"
-                onClick={() => perkayaSub(b.raw)}
-                disabled={perkayaLoading || loading}
+                onClick={() => perkayaSub(b.raw, babKey)}
+                disabled={!!subLoading || loading}
                 title="Perdalam sub-bab ini — gratis sekali per bab, berikutnya 1 kredit. Isi yang sudah ada tidak diubah, hanya ditambah"
                 className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 font-sans text-xs font-semibold text-brand-primary transition-opacity hover:bg-brand-primary/10 focus-visible:opacity-100 group-hover/sec:opacity-100 [@media(hover:hover)]:opacity-0 disabled:opacity-50"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" /></svg>
-                {perkayaLoading ? 'Memerdalam…' : 'Perkaya'}
+                {subLoading?.bab === babKey && subLoading?.judul === b.raw && subLoading.aksi === 'perkaya' ? 'Memerdalam…' : 'Perkaya'}
               </button>
               <button
                 type="button"
-                onClick={() => hapusSub(b.raw)}
+                onClick={() => ringkasSub(b.raw, babKey)}
+                disabled={!!subLoading || loading}
+                title="Ringkas sub-bab ini — isi diganti versi lebih padat, sitasi & angka penting dipertahankan (1 kredit; admin gratis)"
+                className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 font-sans text-xs font-semibold text-brand-primary transition-colors hover:bg-brand-primary/10 disabled:opacity-50"
+              >
+                {subLoading?.bab === babKey && subLoading?.judul === b.raw && subLoading.aksi === 'ringkas' ? 'Meringkas…' : 'Ringkas'}
+              </button>
+              <button
+                type="button"
+                onClick={() => penjelasanSub(b.raw, babKey)}
+                disabled={!!subLoading || loading}
+                title="Jelaskan isi sub-bab ini, kaitannya dengan alur skripsi, istilah kunci, dan kemungkinan pertanyaan penguji (gratis, naskah tidak diubah)"
+                className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 font-sans text-xs font-semibold text-brand-primary transition-colors hover:bg-brand-primary/10 disabled:opacity-50"
+              >
+                {subLoading?.bab === babKey && subLoading?.judul === b.raw && subLoading.aksi === 'penjelasan' ? 'Menjelaskan…' : 'Penjelasan'}
+              </button>
+              <button
+                type="button"
+                onClick={() => hapusSub(b.raw, babKey)}
+                disabled={!!subLoading}
                 title="Hapus sub-bab"
                 className="mt-0.5 shrink-0 rounded p-1 text-text-muted transition-opacity hover:text-accent-red focus-visible:opacity-100 group-hover/sec:opacity-100 [@media(hover:hover)]:opacity-0"
               >
@@ -542,6 +566,15 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
               </button>
             </div>
             {b.anak}
+            {penjelasan && penjelasan.bab === babKey && penjelasan.judul === b.raw && (
+              <div className="mb-4 rounded-md border border-brand-primary/30 bg-brand-primary/5 p-3 font-sans text-xs leading-relaxed text-text-secondary">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="font-bold text-brand-primary">Penjelasan sub-bab</span>
+                  <button type="button" onClick={() => setPenjelasan(null)} className="rounded px-1.5 py-0.5 font-semibold text-text-muted hover:bg-bg-surface-hover">Tutup</button>
+                </div>
+                <p className="whitespace-pre-wrap">{penjelasan.teks}</p>
+              </div>
+            )}
           </section>
         ))}
       </>
@@ -551,6 +584,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
 
   // Tutup editor inline saat pindah tab/bab — indeks baris lama tak berlaku
   useEffect(() => {
+    setEditBab(null);
     setEditIdx(null);
     setEditVal('');
   }, [active]);
@@ -598,6 +632,13 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     return outline?.[bid]?.bab || BABS.find((b) => b.id === bid)?.label || 'Bab';
   }
 
+  // Lompat ke bagian dokumen (rail/chip) — semua bab kini dirender dalam satu kertas.
+  function gotoBab(bid: string) {
+    setActive(bid);
+    const el = typeof document !== 'undefined' ? document.getElementById(bid) : null;
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   function findRef(cite: string): number {
     const m = cite.match(/([A-Za-zÀ-Ž\-']+)[^,]*,\s?(\d{4})/);
     if (!m) return -1;
@@ -619,7 +660,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
             key={`${prefix}${i}`}
             type="button"
             title={ri >= 0 ? 'Lihat bukti kutipan' : 'Verifikasi di Daftar Pustaka'}
-            onClick={() => { if (ri >= 0) setBukti(refs[ri]); else setActive('pustaka'); }}
+            onClick={() => { if (ri >= 0) setBukti(refs[ri]); else gotoBab('pustaka'); }}
             className="text-brand-primary underline decoration-dotted font-semibold hover:underline"
           >
             {seg}
@@ -971,11 +1012,16 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   }
 
   /* ---------------- Generate Ulang Bab Ini (tulis ulang + arahan, alur referensi) ---------------- */
-  function tulisUlang() {
-    if (loading || active === 'pustaka' || !text) return;
-    if (bab4ButuhData) { setDlgData(true); return; }
-    if (bab5ButuhBab4) { setErr('Bab V memerlukan Bab IV yang sudah digenerate.'); setActive('bab4'); return; }
-    const a = labelBab(active) || 'bab ini';
+  function tulisUlang(babKey?: string) {
+    const bab = babKey || active;
+    const isi = String(proyek?.content?.[bab] || '');
+    if (loading || bab === 'pustaka' || !isi) return;
+    const butuhData = bab === 'bab4' && kesiapan?.butuhData === true && !kesiapan?.siap;
+    const butuhBab4 = bab === 'bab5' && !String(proyek?.content?.bab4 || '').trim();
+    setActive(bab);
+    if (butuhData) { setDlgData(true); return; }
+    if (butuhBab4) { setErr('Bab V memerlukan Bab IV yang sudah digenerate.'); setActive('bab4'); return; }
+    const a = labelBab(bab) || 'bab ini';
     const i = window.prompt(
       `Tulis ulang ${a} — apa yang perlu diperbaiki? Contoh: "fokuskan pada UMKM kuliner di Surabaya, jangan bahas regulasi" atau "perbanyak data statistik, kurangi teori". Kosongkan bila ingin ditulis ulang biasa tanpa arahan khusus.`,
       ''
@@ -986,22 +1032,22 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
       `Tulis ulang ${a}${r ? ' dengan arahanmu' : ' dari awal'}? ` +
       (r ? `Arahanmu: "${r.slice(0, 180)}${r.length > 180 ? '…' : ''}" ` : '') +
       `• Isi ${a} yang sekarang akan DITULIS ULANG, termasuk bagian yang sudah kamu sunting manual — suntinganmu akan hilang. ` +
-      `• Dikenakan ${active === 'lampiran' ? 'GRATIS — Lampiran tidak memotong kredit' : '1 kredit'}. ` +
+      `• Dikenakan ${bab === 'lampiran' ? 'GRATIS — Lampiran tidak memotong kredit' : '1 kredit'}. ` +
       (r
         ? `• Arahanmu diikuti sejauh tidak melanggar aturan penulisan (struktur, sitasi, panjang). `
         : `• Kalau kamu mengulang karena datanya salah, perbaiki dulu data di pengaturan proyek — kalau tidak, hasilnya akan sama saja. `) +
       ' Lanjutkan?'
     );
     if (!ok) return;
-    jalankanGenerate(true, r);
+    jalankanGenerate(true, r, undefined, bab);
   }
 
   /* ---------------- Perkaya sub-bab: GRATIS sekali per bab, sesudahnya 1 kredit ---------------- */
-  async function perkayaSub(judul: string) {
-    if (perkayaLoading || active === 'pustaka') return;
-    setPerkayaLoading(true); setErr(''); setPesan(''); setNeedsTopup(false);
+  async function perkayaSub(judul: string, bab: string) {
+    if (subLoading || bab === 'pustaka') return;
+    setSubLoading({ bab, judul, aksi: 'perkaya' }); setErr(''); setPesan(''); setNeedsTopup(false);
     try {
-      const c = await apiPost(`/api/projects/${id}/perkaya/cek`, { bab: active });
+      const c = await apiPost(`/api/projects/${id}/perkaya/cek`, { bab });
       const info = c.ok
         ? c.gratis
           ? `GRATIS — ini pemakaian pertama untuk ${c.namaBab}. Berikutnya 1 kredit.`
@@ -1010,30 +1056,65 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
       if (c.ok && !c.gratis && c.sisaKredit < c.biaya) {
         setErr(`Kredit kurang. Butuh ${c.biaya}, sisa ${c.sisaKredit}.`);
         setNeedsTopup(true);
+        setSubLoading(null);
         return;
       }
       const ok = window.confirm(
         `Perdalam "${judul}"? Isi yang sudah ada TIDAK diubah — hanya ditambah (dimensi, indikator, pandangan ahli lain, contoh penerapan). Referensi baru ditarik bila diperlukan, dan yang benar-benar disitasi masuk Daftar Pustaka. ${info} Lanjutkan?`
       );
-      if (!ok) return;
-      const rr = await apiPost(`/api/projects/${id}/perkaya`, { bab: active, judul });
-      setProyek((p: any) => ({ ...p, content: { ...(p?.content || {}), [active]: rr.content } }));
+      if (!ok) { setSubLoading(null); return; }
+      const rr = await apiPost(`/api/projects/${id}/perkaya`, { bab, judul });
+      setProyek((p: any) => ({ ...p, content: { ...(p?.content || {}), [bab]: rr.content } }));
       setPesan(`Sub-bab "${judul}" diperdalam${rr.gratis ? ' — GRATIS' : ''}. Sisa kredit ${rr.sisaKredit}.`);
     } catch (e: any) {
       setErr(e.message);
       if (isInsufficientCredits(e)) setNeedsTopup(true);
     }
-    setPerkayaLoading(false);
+    setSubLoading(null);
+  }
+
+  /* ---------------- Ringkas sub-bab: isi diganti versi lebih padat (1 kredit) ---------------- */
+  async function ringkasSub(judul: string, bab: string) {
+    if (subLoading || bab === 'pustaka') return;
+    const ok = window.confirm(
+      `Ringkas "${judul}"? Isi sub-bab akan DIGANTI versi lebih padat (sekitar 45–60% panjang aslinya). ` +
+      `Seluruh sitasi dan angka penting tetap dipertahankan. Suntingan manual pada bagian ini akan ikut tergantikan. ` +
+      `Dikenakan 1 kredit (admin gratis). Lanjutkan?`
+    );
+    if (!ok) return;
+    setSubLoading({ bab, judul, aksi: 'ringkas' }); setErr(''); setPesan(''); setNeedsTopup(false);
+    try {
+      const rr = await apiPost(`/api/projects/${id}/ringkas`, { bab, judul });
+      setProyek((p: any) => ({ ...p, content: { ...(p?.content || {}), [bab]: rr.content } }));
+      setPesan(`Sub-bab "${judul}" diringkas (${rr.sebelum} → ${rr.sesudah} karakter). Sisa kredit ${rr.sisaKredit}.`);
+    } catch (e: any) {
+      setErr(e.message);
+      if (isInsufficientCredits(e)) setNeedsTopup(true);
+    }
+    setSubLoading(null);
+  }
+
+  /* ---------------- Penjelasan sub-bab (gratis, baca-saja — naskah tidak diubah) ---------------- */
+  async function penjelasanSub(judul: string, bab: string) {
+    if (subLoading || bab === 'pustaka') return;
+    // Klik ulang sub-bab yang sama → tutup panel (toggle).
+    if (penjelasan && penjelasan.bab === bab && penjelasan.judul === judul) { setPenjelasan(null); return; }
+    setSubLoading({ bab, judul, aksi: 'penjelasan' }); setErr(''); setPesan('');
+    try {
+      const rr = await apiPost(`/api/projects/${id}/penjelasan`, { bab, judul });
+      setPenjelasan({ bab, judul, teks: rr.penjelasan || 'Tidak ada penjelasan.' });
+    } catch (e: any) { setErr(e.message); }
+    setSubLoading(null);
   }
 
   /* ---------------- Hapus sub-bab (gratis, konfirmasi seperti referensi) ---------------- */
-  async function hapusSub(judul: string) {
-    if (active === 'pustaka') return;
+  async function hapusSub(judul: string, bab: string) {
+    if (subLoading || bab === 'pustaka') return;
     if (!window.confirm(`Hapus sub-bab "${judul}"? Isi bagian ini akan dihapus permanen.`)) return;
     setErr(''); setPesan('');
     try {
-      const r = await apiPost(`/api/projects/${id}/sub-bab/hapus`, { bab: active, judul });
-      setProyek((p: any) => ({ ...p, content: { ...(p?.content || {}), [active]: r.content } }));
+      const r = await apiPost(`/api/projects/${id}/sub-bab/hapus`, { bab, judul });
+      setProyek((p: any) => ({ ...p, content: { ...(p?.content || {}), [bab]: r.content } }));
       setPesan(`Sub-bab "${judul}" dihapus.`);
     } catch (e: any) { setErr(e.message); }
   }
@@ -1262,6 +1343,12 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
 
   const text = active === 'pustaka' ? '' : (proyek?.content?.[active] || '');
   const isPustaka = active === 'pustaka';
+  // Dokumen penuh (paritas referensi): semua bab yang sudah ada dirender menerus
+  // dalam satu "kertas", plus Lampiran dan Daftar Pustaka.
+  const babIsi = BABS.filter((b) => b.id !== 'lampiran' && String(proyek?.content?.[b.id] || '').trim());
+  const lampiranTeks = String(proyek?.content?.lampiran || '');
+  const abstrakTeks = String(proyek?.content?.abstrak || '');
+  const adaIsi = babIsi.length > 0 || !!lampiranTeks.trim() || !!abstrakTeks.trim();
   const tabulasiAda = Boolean(proyek?.content?.tabulasi);
   const dataBab4Ada = Boolean(proyek?.content?.dataBab4);
   // Guardrail Bab IV: generate ditahan sampai ada data (kecuali tahap proposal)
@@ -1305,7 +1392,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
           {BABS.map((b) => (
             <button
               key={b.id}
-              onClick={() => setActive(b.id)}
+              onClick={() => gotoBab(b.id)}
               className={`flex w-full items-center justify-between gap-2 rounded-md px-3 py-2.5 text-left text-sm font-semibold transition-colors ${active === b.id ? 'bg-brand-primary/10 text-brand-primary' : 'text-text-secondary hover:bg-bg-surface-hover'}`}
             >
               <span className="truncate">{labelBab(b.id)}</span>
@@ -1313,7 +1400,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
             </button>
           ))}
           <div className="my-2 border-t border-border-subtle" />
-          <button onClick={() => setActive('pustaka')} className={`flex w-full items-center justify-between gap-2 rounded-md px-3 py-2.5 text-left text-sm font-semibold transition-colors ${isPustaka ? 'bg-brand-primary/10 text-brand-primary' : 'text-text-secondary hover:bg-bg-surface-hover'}`}>
+          <button onClick={() => gotoBab('pustaka')} className={`flex w-full items-center justify-between gap-2 rounded-md px-3 py-2.5 text-left text-sm font-semibold transition-colors ${isPustaka ? 'bg-brand-primary/10 text-brand-primary' : 'text-text-secondary hover:bg-bg-surface-hover'}`}>
             <span className="flex items-center gap-2 truncate">Daftar Pustaka</span>
             <span>({refs.length})</span>
           </button>
@@ -1395,7 +1482,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
               return (
                 <button
                   key={b.id}
-                  onClick={() => setActive(b.id)}
+                  onClick={() => gotoBab(b.id)}
                   className={`shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold ${aktif ? 'bg-brand-primary text-white' : ada ? 'bg-brand-primary/15 text-brand-primary' : 'bg-bg-surface text-text-secondary'}`}
                 >
                   BAB {i + 1}{ada ? ' ✓' : ''}
@@ -1403,7 +1490,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
               );
             })}
             <button
-              onClick={() => setActive('pustaka')}
+              onClick={() => gotoBab('pustaka')}
               className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold ${isPustaka ? 'bg-brand-primary text-white' : 'bg-bg-surface text-text-secondary'}`}
             >
               <Ico n="book" />
@@ -1555,38 +1642,6 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
             {soal}
           </div>
         )}
-        {proyek?.content?.abstrak && (
-          <div className="bg-bg-surface border border-border-subtle rounded-xl p-6 text-sm text-text-primary whitespace-pre-wrap">
-            <h3 className="font-bold text-base mb-3 text-brand-primary">Abstrak &amp; Abstract</h3>
-            {proyek.content.abstrak}
-          </div>
-        )}
-
-        {/* Tab Pustaka */}
-        {isPustaka && (
-          <div className="bg-bg-surface border border-border-subtle rounded-xl p-6 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <h3 className="font-bold text-base text-text-primary">Daftar Pustaka ({refs.length})</h3>
-              <button onClick={downloadRis} className={btnUtil} title="Unduh referensi (.ris) — tinggal impor ke Mendeley/Zotero">Unduh RIS</button>
-            </div>
-            <p className="text-xs text-text-muted mb-3">Klik sitasi biru di naskah untuk melompat ke entri ini.</p>
-            <button onClick={() => { setShowUpload(true); }} className="mb-4 w-full border border-dashed border-brand-primary/50 bg-brand-primary/5 rounded-lg px-4 py-3 text-sm font-semibold text-brand-primary hover:bg-brand-primary/10">
-              + Unggah Artikel Sendiri
-            </button>
-            {refs.length === 0 && <p className="text-sm text-text-muted">Belum ada referensi. Unggah artikel sendiri atau generate bab dulu.</p>}
-            {refs.map((r: any, i: number) => (
-              <div key={i} id={refId(r, i)} className="text-xs border-t border-border-subtle py-2 scroll-mt-24">
-                <span className="font-bold text-text-primary">{r.authors} ({r.year}). </span>
-                <span className="text-text-secondary">{r.title}. </span>
-                {r.jurnal && <span className="text-text-muted italic">{r.jurnal}. </span>}
-                {r.sumber === 'unggahan' && <span className="text-brand-primary font-semibold">[diunggah: {r.file}] </span>}
-                {r.doi && <a href={`https://doi.org/${r.doi}`} target="_blank" rel="noreferrer" className="text-brand-primary">DOI</a>}
-                {!r.doi && r.url && <a href={r.url} target="_blank" rel="noreferrer" className="text-brand-primary">{r.url}</a>}
-              </div>
-            ))}
-          </div>
-        )}
-
         {/* Tab Lampiran (Bab VI) */}
         {active === 'lampiran' && !text && (
           <div className="bg-bg-surface border border-border-subtle rounded-xl p-6 space-y-3">
@@ -1613,8 +1668,71 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
           </div>
         )}
 
-        {!isPustaka && text && (
-          <div id="dapus" className="bg-white dark:bg-bg-surface text-slate-900 dark:text-text-primary border border-border-subtle rounded-md p-4 sm:p-8 text-sm scroll-mt-24 shadow-sm" style={{ fontFamily: "'Times New Roman', Georgia, serif" }}>{renderDoc(text)}</div>
+        {/* Naskah: SATU dokumen penuh (paritas referensi) — semua bab yang sudah ada,
+            Lampiran, dan Daftar Pustaka dirender menerus dalam satu "kertas". */}
+        {adaIsi && (
+          <div id="dapus" className="mx-auto max-w-3xl rounded-md border border-border-subtle bg-white p-4 text-sm text-slate-900 shadow-sm sm:p-8 lg:p-14 dark:bg-bg-surface dark:text-text-primary" style={{ fontFamily: "'Times New Roman', Georgia, serif" }}>
+            {!!abstrakTeks.trim() && (
+              <section id="abstrak" className="scroll-mt-20">
+                <h2 className="mb-3 text-center text-lg font-bold">ABSTRAK &amp; ABSTRACT</h2>
+                <div className="whitespace-pre-wrap text-justify leading-relaxed">{abstrakTeks}</div>
+                <div className="mt-6 border-t border-border-subtle pt-6" />
+              </section>
+            )}
+
+            {babIsi.map((b) => (
+              <section key={b.id} id={b.id} className="group relative mt-8 scroll-mt-20 border-t border-border-subtle pt-8 first:mt-0 first:border-t-0 first:pt-0">
+                {/* Sebagian naskah lama tidak menyimpan baris judul bab. Tampilkan
+                    judul dari outline agar dokumen penuh tetap rapi seperti referensi. */}
+                {!/^\s*BAB\s+[IVX0-9]+/im.test(String(proyek?.content?.[b.id] || '')) && (
+                  <h2 className="mb-3 text-center text-lg font-bold">{labelBab(b.id).toUpperCase()}</h2>
+                )}
+                {renderDoc(String(proyek?.content?.[b.id] || ''), b.id)}
+                <div className="mt-8 flex flex-col items-center gap-2 text-center">
+                  <p className="text-xs text-text-secondary">Datanya salah atau hasilnya kurang tepat? Bab ini bisa ditulis ulang dari awal.</p>
+                  <button onClick={() => tulisUlang(b.id)} disabled={loading || jobAktif} className={btnUtil}>
+                    {loading && active === b.id ? 'Menggenerate...' : 'Generate Ulang Bab Ini'}
+                  </button>
+                </div>
+              </section>
+            ))}
+
+            {!!lampiranTeks.trim() && (
+              <section id="lampiran" className="group relative mt-8 scroll-mt-20 border-t border-border-subtle pt-8">
+                {!/^\s*(LAMPIRAN|BAB\s+VI)/im.test(lampiranTeks) && (
+                  <h2 className="mb-3 text-center text-lg font-bold">LAMPIRAN</h2>
+                )}
+                {renderDoc(lampiranTeks, 'lampiran')}
+                <div className="mt-8 flex flex-col items-center gap-2 text-center">
+                  <p className="text-xs text-text-secondary">Isi Lampiran bisa ditulis ulang tanpa memotong kredit.</p>
+                  <button onClick={() => tulisUlang('lampiran')} disabled={loading || jobAktif} className={btnUtil}>
+                    {loading && active === 'lampiran' ? 'Menggenerate...' : 'Generate Ulang Lampiran'}
+                  </button>
+                </div>
+              </section>
+            )}
+
+            <section id="pustaka" className="group relative mt-8 scroll-mt-20 border-t border-border-subtle pt-8">
+              <h2 className="mb-1 text-center text-lg font-bold">DAFTAR PUSTAKA</h2>
+              <p className="mb-3 text-center text-xs text-text-muted">Klik sitasi biru di naskah untuk melompat ke entri ini.</p>
+              {refs.length === 0 && <p className="text-center text-sm text-text-muted">Belum ada referensi. Unggah artikel sendiri atau generate bab dulu.</p>}
+              <div className="space-y-2">
+                {refs.map((r: any, i: number) => (
+                  <div key={i} id={refId(r, i)} className="scroll-mt-24 text-xs leading-relaxed">
+                    <span className="font-bold">{r.authors} ({r.year}). </span>
+                    <span>{r.title}. </span>
+                    {r.jurnal && <span className="italic">{r.jurnal}. </span>}
+                    {r.sumber === 'unggahan' && <span className="font-semibold text-brand-primary">[diunggah: {r.file}] </span>}
+                    {r.doi && <a href={`https://doi.org/${r.doi}`} target="_blank" rel="noreferrer" className="text-brand-primary">DOI</a>}
+                    {!r.doi && r.url && <a href={r.url} target="_blank" rel="noreferrer" className="break-all text-brand-primary">{r.url}</a>}
+                  </div>
+                ))}
+              </div>
+              <div className="mt-4 flex justify-center">
+                <button onClick={() => setShowUpload(true)} className="rounded-lg border border-dashed border-brand-primary/50 bg-brand-primary/5 px-4 py-2 text-xs font-semibold text-brand-primary hover:bg-brand-primary/10">+ Unggah Artikel Sendiri</button>
+              </div>
+            </section>
+          </div>
         )}
 
         {/* Sumber Data Bab IV — wajib sebelum generate (guardrail "no data → no Bab IV") */}
@@ -1670,12 +1788,11 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
           </div>
         )}
 
-        {/* Footer generate — paritas referensi: "Bab belum dibuat." + Mulai Generate, atau Generate Ulang Bab Ini */}
-        {!isPustaka && (text || active !== 'lampiran') && (
-          <div className="mt-10 flex flex-col items-center gap-2 border-t border-border-subtle pt-6 text-center">
-            {!text ? (
-              <>
-                <p className="text-sm text-text-secondary">Bab belum dibuat.</p>
+        {/* Footer "Mulai Generate" — muncul hanya bila bab aktif belum punya isi.
+            Bab yang sudah ada punya footer "Generate Ulang Bab Ini" di dalam kertas. */}
+        {!isPustaka && !text && active !== 'lampiran' && (
+          <div className="mt-10 flex flex-col items-center gap-2 text-center">
+            <p className="text-sm text-text-secondary">Bab belum dibuat.</p>
                 {active === 'bab4' && (
                   <p className="max-w-xl text-xs text-text-muted">
                     {bab4ButuhData
@@ -1701,22 +1818,6 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-4" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" /></svg>
                   {jobAktif ? 'Diproses di antrean...' : loading ? 'Menggenerate...' : 'Mulai Generate'}
                 </button>
-              </>
-            ) : (
-              <>
-                <p className="text-xs text-text-secondary">Datanya salah atau hasilnya kurang tepat? Bab ini bisa ditulis ulang dari awal.</p>
-                {active === 'bab4' && (
-                  <p className="max-w-xl text-xs text-text-muted">
-                    {bab4ButuhData
-                      ? <>Bab IV memerlukan data sebelum ditulis ulang — <button onClick={() => setDlgData(true)} className="font-bold text-brand-primary underline">{bab4JudulData}</button>.</>
-                      : <>{bab4NonAngka ? 'Temuan Bab IV' : 'Angka Bab IV'} ditulis ulang dari sumber data terpasang ({kesiapan?.jenis || 'data'}).</>}
-                  </p>
-                )}
-                <button onClick={tulisUlang} disabled={loading || bab4ButuhData} className={btnUtil}>
-                  {loading ? 'Menggenerate...' : active === 'lampiran' ? 'Generate Ulang Lampiran' : 'Generate Ulang Bab Ini'}
-                </button>
-              </>
-            )}
           </div>
         )}
 

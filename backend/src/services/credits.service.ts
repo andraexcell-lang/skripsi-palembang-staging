@@ -15,6 +15,8 @@ export const FEATURE_COSTS: Record<string, number> = {
   sesuaikan: 5,
   tinjau: 5,
   perkaya: 1, // perdalam sub-bab (gratis sekali per bab — lihat routes/projects.routes.ts)
+  ringkas: 1, // padatkan sub-bab (isi diganti versi lebih ringkas)
+  penjelasan: 0, // penjelasan sub-bab (baca-saja, tidak mengubah naskah)
   artikel: 15,
   sidang_15: 15,
   sidang_30: 25,
