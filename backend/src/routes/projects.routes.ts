@@ -1804,6 +1804,32 @@ router.patch('/:id/content', requireAuthOrKey, async (req: AuthRequest, res) => 
   } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
+// Simpan data identitas naskah (halaman muka / front matter) — gratis.
+// Nilai digabung ke identitas lama agar `refs`, `perkaya`, dsb. tetap utuh.
+router.patch('/:id/identitas', requireAuthOrKey, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const { data: p, error } = await db().from('projects').select('identitas').eq('id', id).eq('user_id', req.userId!).single();
+    if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
+    const b = req.body || {};
+    const ambil = (k: string, max = 160) => String(b[k] ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+    const ident = {
+      ...(p.identitas || {}),
+      nama: ambil('nama'),
+      nim: ambil('nim', 40),
+      jurusan: ambil('jurusan'),   // Program Studi
+      fakultas: ambil('fakultas'),
+      kampus: ambil('kampus'),     // Universitas
+      pembimbing: ambil('pembimbing'),
+      kota: ambil('kota', 80),
+      tahun: ambil('tahun', 20),
+    };
+    const { error: e2 } = await db().from('projects').update({ identitas: ident, updated_at: new Date().toISOString() }).eq('id', id);
+    if (e2) throw new Error(e2.message);
+    res.json({ ok: true, identitas: ident });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
 /* Opsi A — upload tabulasi Bab IV (.xlsx/.xls/.csv, maks 8 MB) → semua sheet
  * dikonversi CSV dan disimpan di content.tabulasi (kunci khusus — PATCH /content
  * memakai normalisasiBab yang bisa merusak CSV, jadi lewat endpoint tersendiri). */

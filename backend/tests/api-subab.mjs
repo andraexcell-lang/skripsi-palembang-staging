@@ -109,6 +109,17 @@ try {
   cek('tambah sub-bab: paragraf 1.2 lama tetap ada', /Paragraf kedua yang juga harus tetap ada/.test(sesudah));
   cek('tambah sub-bab: blok daftar pustaka per bab TIDAK dihapus', /Santoso, B\. \(2023\)/.test(sesudah) && /\bDaftar Pustaka\b/.test(sesudah));
   cek('tambah sub-bab: isi manual tersimpan', /Isi sub-bab uji yang disisipkan manual/.test(sesudah));
+
+  // Identitas naskah (halaman muka): simpan + persistensi + proyek tak dikenal.
+  r = await api(`/api/projects/${id}/identitas`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nama: 'Uji Penulis', nim: '202012345', jurusan: 'Manajemen', fakultas: 'Ekonomi dan Bisnis', kampus: 'Universitas Uji', pembimbing: 'Dr. Pembimbing', kota: 'Palembang', tahun: '2026' }) });
+  cek('identitas: simpan → 200', r.status === 200 && r.j.identitas?.nim === '202012345' && r.j.identitas?.kampus === 'Universitas Uji', { status: r.status, err: r.j.error });
+
+  const pg = await api(`/api/projects/${id}`);
+  cek('identitas: tersimpan di proyek', pg.j.item?.identitas?.pembimbing === 'Dr. Pembimbing' && pg.j.item?.identitas?.kota === 'Palembang', { idn: pg.j.item?.identitas });
+
+  r = await api('/api/projects/00000000-0000-0000-0000-000000000000/identitas', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nama: 'X' }) });
+  cek('identitas: proyek tak dikenal → 404', r.status === 404, { status: r.status });
 } finally {
   const del = await fetch(`${BASE}/api/projects/${id}`, { method: 'DELETE', headers: H });
   log('cleanup', id, 'HTTP', del.status);

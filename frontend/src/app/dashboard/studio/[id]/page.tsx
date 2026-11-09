@@ -141,6 +141,8 @@ const LUCIDE: Record<string, string> = {
   sparkles:
     '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path><path d="M20 3v4"></path><path d="M22 5h-4"></path><path d="M4 17v2"></path><path d="M5 18H3"></path>',
   plus: '<path d="M5 12h14"></path><path d="M12 5v14"></path>',
+  settings:
+    '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle>',
 };
 
 function Ico({ n, className = 'size-3.5' }: { n: keyof typeof LUCIDE | string; className?: string }) {
@@ -211,6 +213,11 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   const [sbArahan, setSbArahan] = useState('');
   const [sbLoading, setSbLoading] = useState(false);
   const [sbErr, setSbErr] = useState('');
+  // Setelan Naskah — data identitas untuk halaman muka (sampul + lembar front matter)
+  const [showSetelan, setShowSetelan] = useState(false);
+  const [idForm, setIdForm] = useState({ nama: '', nim: '', jurusan: '', fakultas: '', kampus: '', pembimbing: '', kota: '', tahun: '' });
+  const [idLoading, setIdLoading] = useState(false);
+  const [idErr, setIdErr] = useState('');
   // Opsi A: unggah tabulasi .xlsx/.csv → angka Bab IV memakai data asli pengguna
   const [tabFile, setTabFile] = useState<File | null>(null);
   const [tabLoading, setTabLoading] = useState(false);
@@ -1187,6 +1194,35 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     setSbLoading(false);
   }
 
+  /* ---------------- Setelan Naskah (data identitas halaman muka) ---------------- */
+  function openSetelan() {
+    const it = proyek?.identitas || {};
+    setIdForm({
+      nama: String(it.nama || ''),
+      nim: String(it.nim || ''),
+      jurusan: String(it.jurusan || ''),
+      fakultas: String(it.fakultas || ''),
+      kampus: String(it.kampus || ''),
+      pembimbing: String(it.pembimbing || ''),
+      kota: String(it.kota || ''),
+      tahun: String(it.tahun || new Date().getFullYear()),
+    });
+    setIdErr(''); setShowSetelan(true);
+  }
+
+  async function simpanIdentitas() {
+    if (idLoading) return;
+    if (!idForm.nama.trim()) { setIdErr('Nama penulis wajib diisi.'); return; }
+    setIdLoading(true); setIdErr(''); setErr('');
+    try {
+      const r = await apiPatch(`/api/projects/${id}/identitas`, idForm);
+      setProyek((p: any) => ({ ...p, identitas: r.identitas }));
+      setShowSetelan(false);
+      setPesan('Data identitas tersimpan — halaman muka & lembar front matter sudah diperbarui.');
+    } catch (e: any) { setIdErr(e.message); }
+    setIdLoading(false);
+  }
+
   /* ---------------- Sesuaikan Skripsi (5 kredit) ---------------- */
   async function sesuaikan() {
     if (sesLoading) return;
@@ -1436,9 +1472,133 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   const nBabSelesai = BABS.filter((b) => b.id !== 'lampiran' && proyek?.content?.[b.id]).length;
   const pctSelesai = Math.round((nBabSelesai / 5) * 100);
 
+  // Data identitas untuk halaman muka (sampul + lembar front matter).
+  const ident: any = proyek?.identitas || {};
+  const identLengkap = !!String(ident.nama || '').trim();
+  const jenisNaskah = (proyek?.jenis === 'tesis' || proyek?.jenis === 'tesis_tridinanti') ? 'TESIS' : proyek?.jenis === 'disertasi' ? 'DISERTASI' : 'SKRIPSI';
+  const jenisNaskahTitle = jenisNaskah.charAt(0) + jenisNaskah.slice(1).toLowerCase();
+  const identTahun = String(ident.tahun || new Date().getFullYear());
+  const judulNaskah = String(proyek?.judul || '').replace(/\s*\n\s*/g, ' ').trim();
+  const identKotaTahun = `${ident.kota ? `${ident.kota}, ` : ''}${identTahun}`;
+
   const btnUtil = 'border border-border-strong bg-bg-surface px-5 py-2.5 rounded-lg text-sm font-bold text-text-primary hover:bg-bg-surface-hover disabled:opacity-50';
   const btnChip =
     'inline-flex items-center justify-center gap-2 whitespace-nowrap border border-border-strong bg-bg-surface px-3 py-1.5 rounded-lg text-xs font-semibold text-text-primary hover:bg-bg-surface-hover disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0';
+
+  // Halaman muka + lembar front matter (paritas referensi). Ditampilkan bila
+  // identitas penulis sudah ada; bila belum, tampilkan ajakan mengisi Setelan Naskah.
+  const frontMatter = identLengkap ? (
+    <>
+      {/* Sampul */}
+      <section className="mb-10 flex min-h-[560px] flex-col items-center justify-center gap-5 border-b border-border-subtle pb-10 text-center sm:min-h-[720px]">
+        <p className="text-base font-bold tracking-[0.35em]">{jenisNaskah}</p>
+        <h1 className="max-w-xl text-xl font-bold uppercase leading-snug">{judulNaskah}</h1>
+        <p className="text-sm">Diajukan untuk memenuhi salah satu syarat memperoleh gelar akademik</p>
+        <div className="text-sm">
+          <p>Disusun oleh:</p>
+          <p className="mt-2 text-base font-bold uppercase">{ident.nama}</p>
+          {!!String(ident.nim || '').trim() && <p>NIM. {ident.nim}</p>}
+        </div>
+        <div className="text-sm font-bold uppercase leading-relaxed">
+          {!!String(ident.jurusan || '').trim() && <p>{ident.jurusan}</p>}
+          {!!String(ident.fakultas || '').trim() && <p>{ident.fakultas}</p>}
+          {!!String(ident.kampus || '').trim() && <p>{ident.kampus}</p>}
+          <p>{identTahun}</p>
+        </div>
+      </section>
+
+      {/* Kata Pengantar */}
+      <section className="mt-8 border-t border-border-subtle pt-8">
+        <h2 className="mb-4 text-center text-lg font-bold">KATA PENGANTAR</h2>
+        <div className="space-y-3 text-justify leading-relaxed">
+          <p>Puji dan syukur penulis panjatkan ke hadirat Tuhan Yang Maha Esa atas rahmat dan karunia-Nya sehingga penulis dapat menyelesaikan {jenisNaskahTitle.toLowerCase()} yang berjudul “{judulNaskah}”.</p>
+          <p>{jenisNaskahTitle} ini disusun untuk memenuhi salah satu syarat memperoleh gelar akademik pada {ident.jurusan || '-'}{ident.kampus ? ` ${ident.kampus}` : ''}.</p>
+          <p>Penulis menyampaikan terima kasih kepada:</p>
+          <ol className="list-decimal space-y-1 pl-6 text-left">
+            {!!String(ident.pembimbing || '').trim() && (
+              <li>{ident.pembimbing}, selaku dosen pembimbing yang telah meluangkan waktu, tenaga, dan pikiran untuk memberikan bimbingan serta arahan;</li>
+            )}
+            <li>Seluruh dosen dan tenaga kependidikan{ident.jurusan ? ` Program Studi ${ident.jurusan}` : ''}{ident.kampus ? ` ${ident.kampus}` : ''} atas ilmu dan pelayanan akademik selama penulis menempuh pendidikan;</li>
+            <li>Kedua orang tua dan seluruh keluarga tercinta yang tiada henti memberikan doa, kasih sayang, serta dukungan moral maupun materiil;</li>
+            <li>Rekan-rekan seperjuangan dan semua pihak yang tidak dapat penulis sebutkan satu per satu atas bantuan dan semangat yang diberikan.</li>
+          </ol>
+          <p>Penulis menyadari bahwa {jenisNaskahTitle.toLowerCase()} ini masih jauh dari sempurna. Oleh karena itu, kritik dan saran yang membangun sangat penulis harapkan. Semoga karya ini bermanfaat bagi pengembangan ilmu pengetahuan.</p>
+          <div className="mt-6 text-right">
+            <p>{identKotaTahun}</p>
+            <p>Penulis,</p>
+            <p className="mt-8 font-semibold">{ident.nama}</p>
+          </div>
+        </div>
+      </section>
+
+      {/* Lembar Persetujuan */}
+      <section className="mt-8 border-t border-border-subtle pt-8">
+        <h2 className="mb-4 text-center text-lg font-bold">LEMBAR PERSETUJUAN</h2>
+        <div className="space-y-3 text-justify leading-relaxed">
+          <p>{jenisNaskahTitle} dengan judul:</p>
+          <p className="text-center font-semibold">“{judulNaskah}”</p>
+          <p>yang disusun oleh {ident.nama}{ident.nim ? `, NIM ${ident.nim}` : ''}{ident.jurusan ? `, Program Studi ${ident.jurusan}` : ''}, telah diperiksa dan disetujui oleh dosen pembimbing untuk diujikan dalam sidang {jenisNaskahTitle.toLowerCase()}.</p>
+          <div className="mt-8 flex justify-end">
+            <div className="text-center">
+              <p>Menyetujui,</p>
+              <p>Dosen Pembimbing</p>
+              <p className="mt-16">({ident.pembimbing || '........................................'})</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Lembar Pengesahan */}
+      <section className="mt-8 border-t border-border-subtle pt-8">
+        <h2 className="mb-4 text-center text-lg font-bold">LEMBAR PENGESAHAN</h2>
+        <div className="space-y-3 text-justify leading-relaxed">
+          <p>{jenisNaskahTitle} dengan judul:</p>
+          <p className="text-center font-semibold">“{judulNaskah}”</p>
+          <p>yang disusun oleh {ident.nama}{ident.nim ? `, NIM ${ident.nim}` : ''}{ident.jurusan ? `, Program Studi ${ident.jurusan}` : ''}, telah dipertahankan di depan dewan penguji dan disahkan sebagai salah satu syarat memperoleh gelar pada {ident.jurusan || '-'}{ident.kampus ? ` ${ident.kampus}` : ''}.</p>
+          <div className="mt-8 flex flex-wrap justify-between gap-6 text-center">
+            <div>
+              <p>Mengesahkan,</p>
+              <p>Dosen Pembimbing</p>
+              <p className="mt-16">({ident.pembimbing || '........................................'})</p>
+            </div>
+            <div>
+              <p>Mengetahui,</p>
+              <p>Ketua {ident.jurusan || 'Program Studi'}</p>
+              <p className="mt-16">(........................................)</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Lembar Pernyataan Keaslian */}
+      <section className="mt-8 border-t border-border-subtle pt-8">
+        <h2 className="mb-4 text-center text-lg font-bold">LEMBAR PERNYATAAN KEASLIAN</h2>
+        <div className="space-y-3 text-justify leading-relaxed">
+          <p>Yang bertanda tangan di bawah ini:</p>
+          <div className="space-y-1">
+            <p>Nama : {ident.nama}</p>
+            <p>NIM : {ident.nim || '-'}</p>
+            <p>Program Studi : {ident.jurusan || '-'}</p>
+          </div>
+          <p>Dengan ini menyatakan bahwa {jenisNaskahTitle.toLowerCase()} yang berjudul “{judulNaskah}” adalah benar-benar hasil karya sendiri dan bukan merupakan plagiat dari karya orang lain. Apabila di kemudian hari terbukti sebaliknya, penulis bersedia menerima sanksi sesuai ketentuan yang berlaku.</p>
+          <div className="mt-6 text-right">
+            <p>{identKotaTahun}</p>
+            <p>Yang menyatakan,</p>
+            <p className="mt-8 font-semibold">{ident.nama}</p>
+            {!!String(ident.nim || '').trim() && <p>NIM {ident.nim}</p>}
+          </div>
+        </div>
+      </section>
+    </>
+  ) : (
+    <section className="mb-6 rounded-lg border border-dashed border-brand-primary/40 bg-brand-primary/5 p-4 text-center font-sans">
+      <p className="text-sm font-semibold text-text-primary">Halaman muka belum aktif</p>
+      <p className="mt-1 text-xs text-text-secondary">Lengkapi NIM, program studi, fakultas, universitas, dan pembimbing agar sampul, Kata Pengantar, serta lembar persetujuan/pengesahan/pernyataan terisi otomatis.</p>
+      <button onClick={openSetelan} className="mt-3 inline-flex items-center gap-2 rounded-lg bg-brand-primary px-4 py-2 text-xs font-bold text-white">
+        <Ico n="settings" /> Atur Data Identitas
+      </button>
+    </section>
+  );
 
   return (
     <div className="flex h-full bg-bg-base">
@@ -1533,6 +1693,14 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
           >
             {abstrakLoading ? 'Menyusun…' : 'Abstrak ID+EN'}
           </button>
+          <button
+            onClick={openSetelan}
+            title="Atur NIM, prodi, fakultas, universitas, dan pembimbing untuk halaman muka"
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm font-semibold text-text-secondary transition-colors hover:bg-bg-surface-hover"
+          >
+            <Ico n="settings" className="size-4 shrink-0" />
+            Setelan Naskah
+          </button>
         </nav>
       </aside>
 
@@ -1601,6 +1769,9 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
               <button onClick={cekSitasi} disabled={sitasiLoading} className={btnChip} title="Deteksi sitasi palsu/yatim — GRATIS, tanpa kredit">
                 <Ico n="shield" /> {sitasiLoading ? 'Memeriksa...' : 'Cek Sitasi'}
               </button>
+              <button onClick={openSetelan} className={btnChip} title="Atur data identitas untuk halaman muka">
+                <Ico n="settings" /> Setelan
+              </button>
             </div>
             <p className="hidden truncate text-sm font-semibold text-text-secondary xl:block">{proyek?.judul}</p>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:ml-auto lg:flex lg:flex-wrap lg:items-center">
@@ -1609,6 +1780,18 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
               )}
               <button onClick={downloadRis} className={btnChip} title="Unduh Daftar Pustaka (.ris) — siap impor ke Mendeley/Zotero"><Ico n="download" /> RIS</button>
               <Link href="/dashboard/plagiasi" className={`${btnChip} inline-flex`} title="Cek Plagiasi"><Ico n="shield" /> Cek Plagiasi</Link>
+              <button onClick={downloadPpt} disabled={pptLoading} className={btnChip} title="Buat slide presentasi (.pptx) dari isi proyek ini">
+                <Ico n="presentation" /> {pptLoading ? 'Membuat...' : 'PPT'}
+              </button>
+              <button onClick={cekSitasi} disabled={sitasiLoading} className={btnChip} title="Deteksi sitasi palsu/yatim — GRATIS, tanpa kredit">
+                <Ico n="shield" /> {sitasiLoading ? 'Memeriksa...' : 'Cek Sitasi'}
+              </button>
+              <button onClick={prediksiSoal} disabled={soalLoading || !text} className={btnChip} title="Daftar pertanyaan & jawaban sidang dalam bentuk teks">
+                <Ico n="help" /> {soalLoading ? 'Menyusun...' : 'Sidang'}
+              </button>
+              <button onClick={openSetelan} className={btnChip} title="Atur NIM, prodi, fakultas, universitas, dan pembimbing untuk halaman muka">
+                <Ico n="settings" /> Setelan Naskah
+              </button>
               <select value={nomor} onChange={(e) => setNomor(e.target.value)} className="rounded-lg border border-border-strong bg-bg-surface p-2 text-xs font-semibold text-text-primary" title="Format penomoran sub-bab">
                 <option value="angka">Nomor 1.1 / 1.1.1</option>
                 <option value="huruf">Nomor A. / 1. / a.</option>
@@ -1768,6 +1951,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                 </div>
               </div>
             )}
+            {frontMatter}
             {!!abstrakTeks.trim() && (
               <section id="abstrak" className="scroll-mt-20">
                 <h2 className="mb-3 text-center text-lg font-bold">ABSTRAK &amp; ABSTRACT</h2>
@@ -1946,6 +2130,48 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
               {upMsg?.ok && (
                 <p className="text-[11px] text-text-muted">Sumber baru tersimpan. Klik <b>Tambah Sitasi</b> untuk menyisipkan sitasinya ke naskah.</p>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Modal: Setelan Naskah — data identitas halaman muka (gratis) */}
+        {showSetelan && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => { if (!idLoading) setShowSetelan(false); }}>
+            <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-bg-surface p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="font-bold text-base text-text-primary">Setelan Naskah</h3>
+                <button onClick={() => setShowSetelan(false)} disabled={idLoading} className="rounded p-1 text-xs font-semibold text-text-muted hover:bg-bg-surface-hover disabled:opacity-50">Tutup</button>
+              </div>
+              <p className="mb-3 text-xs text-text-secondary">Data ini mengisi sampul, Kata Pengantar, dan lembar persetujuan/pengesahan/pernyataan pada dokumen penuh. Tidak memakai kredit.</p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {([
+                  ['nama', 'Nama penulis', 'mis. JARSYAH', true],
+                  ['nim', 'NIM', 'mis. 202012345', false],
+                  ['jurusan', 'Program Studi', 'mis. Manajemen', false],
+                  ['fakultas', 'Fakultas', 'mis. Ekonomi dan Bisnis', false],
+                  ['kampus', 'Universitas', 'mis. Universitas Tridinanti', true],
+                  ['pembimbing', 'Dosen Pembimbing', 'mis. Dr. Nama Pembimbing, M.M.', true],
+                  ['kota', 'Kota', 'mis. Palembang', false],
+                  ['tahun', 'Tahun', 'mis. 2026', false],
+                ] as [keyof typeof idForm, string, string, boolean][]).map(([k, label, ph, lebar]) => (
+                  <label key={k} className={`block text-xs font-semibold text-text-primary ${lebar ? 'sm:col-span-2' : ''}`}>
+                    {label}
+                    <input
+                      value={idForm[k]}
+                      onChange={(e) => setIdForm((f) => ({ ...f, [k]: e.target.value }))}
+                      placeholder={ph}
+                      className="mt-1 w-full rounded-lg border border-border-strong bg-bg-surface p-2 text-sm font-normal text-text-primary focus:outline-none focus:ring-1 focus:ring-brand-primary"
+                    />
+                  </label>
+                ))}
+              </div>
+              {idErr && <p className="mt-2 text-xs text-accent-red">{idErr}</p>}
+              <div className="mt-4 flex justify-end gap-2">
+                <button onClick={() => setShowSetelan(false)} disabled={idLoading} className="rounded-lg border border-border-strong bg-bg-surface px-4 py-2 text-sm font-semibold text-text-primary hover:bg-bg-surface-hover disabled:opacity-50">Batal</button>
+                <button onClick={simpanIdentitas} disabled={idLoading} className="rounded-lg bg-brand-primary px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+                  {idLoading ? 'Menyimpan...' : 'Simpan'}
+                </button>
+              </div>
             </div>
           </div>
         )}
