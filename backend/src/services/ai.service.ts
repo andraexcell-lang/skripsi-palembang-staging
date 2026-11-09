@@ -165,7 +165,9 @@ function catatGagal(k: string, err: any) {
 
 function bisaCobaLagi(err: any): boolean {
   const msg = String(err?.message || "");
-  return /429|quota|RESOURCE_EXHAUSTED|503|overload|high demand|too many requests|not found|NOT_FOUND|is not supported/i.test(msg);
+  // Error jaringan/gateway macet juga layak coba-ulang: pindah ke entri/model
+  // berikutnya alih-alih menggagalkan seluruh job karena satu model timeout.
+  return /429|quota|RESOURCE_EXHAUSTED|503|overload|high demand|too many requests|not found|NOT_FOUND|is not supported|fetch failed|headers timeout|headers timeout error|body timeout|UND_ERR|ECONNRESET|ECONNREFUSED|EPIPE|socket hang up|aborted|timeout/i.test(msg);
 }
 
 // Batas output per request: bab panjang (Bab II target 40rb+ karakter ≈ 12rb token)
@@ -252,6 +254,31 @@ async function* streamOpenAI(e: EntriModel, prompt: string): AsyncGenerator<stri
   }
 }
 
+// Ambil teks jawaban dari body gateway OpenAI-compatible. Sebagian gateway
+// (mis. relay) mengembalikan body gaya SSE — baris "data: {...}" atau JSON diikuti
+// "data: [DONE]" — meski `stream` tidak diminta. Jadi: coba JSON murni, lalu JSON
+// dengan ekor non-JSON, terakhir gabungkan delta.content dari baris "data:".
+function isiDariBodyOpenAI(t: string): string | null {
+  const isi = (s: string): string => {
+    const j = JSON.parse(s);
+    return j?.choices?.[0]?.message?.content ?? j?.choices?.[0]?.delta?.content ?? "";
+  };
+  try { const v = isi(t); if (typeof v === "string") return v; } catch { /* lanjut */ }
+  const akhir = t.lastIndexOf("}");
+  if (akhir > 0) {
+    try { return isi(t.slice(0, akhir + 1)); } catch { /* lanjut */ }
+  }
+  let out = "";
+  for (const baris of t.split(/\r?\n/)) {
+    const s = baris.trim();
+    if (!s.startsWith("data:")) continue;
+    const d = s.slice(5).trim();
+    if (!d || d === "[DONE]") continue;
+    try { const c = isi(d); if (typeof c === "string") out += c; } catch { /* abaikan potongan rusak */ }
+  }
+  return out || null;
+}
+
 async function teksOpenAI(e: EntriModel, prompt: string): Promise<string> {
   const base = (e.baseUrl || "").replace(/\/+$/, "");
   if (!base) throw new Error("openai: baseUrl wajib diisi (endpoint gateway, mis. https://xxx/api/v1)");
@@ -262,12 +289,9 @@ async function teksOpenAI(e: EntriModel, prompt: string): Promise<string> {
   });
   const t = await res.text();
   if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText} ${t.slice(0, 300)}`);
-  try {
-    const j = JSON.parse(t);
-    return j.choices?.[0]?.message?.content || "";
-  } catch {
-    throw new Error(`openai: balasan bukan JSON valid ${t.slice(0, 200)}`);
-  }
+  const isi = isiDariBodyOpenAI(t);
+  if (isi !== null) return isi;
+  throw new Error(`openai: balasan bukan JSON valid ${t.slice(0, 200)}`);
 }
 
 // Tes koneksi satu entri (dipanggil tombol "Tes" di Dashboard Admin)
@@ -284,8 +308,7 @@ export async function tesModel(e: EntriModel): Promise<{ ok: boolean; pesan: str
       });
       const teks = await res.text();
       if (!res.ok) return { ok: false, pesan: `HTTP ${res.status} ${teks.slice(0, 180)}`, ms: Date.now() - t0 };
-      let isi = "";
-      try { isi = JSON.parse(teks).choices?.[0]?.message?.content || ""; } catch { isi = teks.slice(0, 60); }
+      const isi = isiDariBodyOpenAI(teks) ?? teks.slice(0, 60);
       return { ok: true, pesan: `OK (${Date.now() - t0} ms) — "${isi.slice(0, 60)}"`, ms: Date.now() - t0 };
     }
     const m = sdk(e).getGenerativeModel({ model: e.id, generationConfig: { maxOutputTokens: 16 } }, opsi(e));
