@@ -1,7 +1,7 @@
 'use client';
 import { use, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { apiGet, apiPost, apiPatch, apiPostStream, apiUpload, apiDelete, apiDownloadPptx, apiDownloadJob, isInsufficientCredits } from '@/lib/api';
+import { apiGet, apiPost, apiPatch, apiPostStream, apiUpload, apiDelete, apiDownloadJob, isInsufficientCredits } from '@/lib/api';
 import { siarkanJob, langgananJob } from '@/lib/notifjob';
 
 const BABS = [
@@ -1545,33 +1545,7 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     } catch (e: any) { setErr(e.message); }
   }
 
-  /* ---------------- PPT dari isi proyek (8 kredit) ---------------- */
-  async function downloadPpt() {
-    if (pptLoading) return;
-    setPptLoading(true); setErr(''); setNeedsTopup(false);
-    try {
-      const c = proyek?.content || {};
-      const materi = ['bab1', 'bab2', 'bab3', 'bab4', 'bab5', 'abstrak', 'lampiran']
-        .map((k) => (c[k] ? `=== ${k.toUpperCase()} ===\n${String(c[k]).slice(0, 1500)}` : ''))
-        .join('\n').slice(0, 8000);
-      if (!materi.trim()) { setErr('Belum ada isi proyek untuk dijadikan slide.'); setPptLoading(false); return; }
-      const jenis = proyek?.tahap === 'proposal' ? 'sempro' : 'hasil';
-      const judul = String(proyek?.judul || 'Presentasi');
-      if (modeAntrean) {
-        // PPT dibuat di latar belakang; berkas .pptx diunduh otomatis saat selesai (lihat cekJob).
-        const r = await apiPost(`/api/projects/${id}/jobs/ppt`, { jenis, materi, judul });
-        if (r?.job) { setJob(r.job); startPolling(r.job.id); return; }
-        setErr('Gagal memulai pembuatan PPT.');
-        setPptLoading(false);
-        return;
-      }
-      await apiDownloadPptx(jenis, materi, judul);
-    } catch (e: any) {
-      setErr(e.message);
-      if (isInsufficientCredits(e)) setNeedsTopup(true);
-    }
-    setPptLoading(false);
-  }
+  /* ---------------- PPT dipindah ke halaman /dashboard/generate-ppt ---------------- */
 
   const text = active === 'pustaka' ? '' : (proyek?.content?.[active] || '');
   const isPustaka = active === 'pustaka';
@@ -2020,9 +1994,9 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
               <button onClick={tinjauHasil} disabled={tinjauLoading} className={btnChip} title="Catatan revisi per bab: kelebihan, kekurangan & pertanyaan penguji (5 kredit)">
                 <Ico n="clipboard" /> {tinjauLoading ? 'Meninjau...' : 'Tinjau'}
               </button>
-              <button onClick={downloadPpt} disabled={pptLoading} className={btnChip} title="Buat slide presentasi (.pptx) dari isi proyek ini">
-                <Ico n="presentation" /> {pptLoading ? 'Membuat...' : 'PPT'}
-              </button>
+              <Link href={`/dashboard/generate-ppt?proyek=${id}`} className={`${btnChip} inline-flex`} title="Buat slide presentasi (.pptx) di halaman Generate PPT">
+                <Ico n="presentation" /> PPT
+              </Link>
               <button onClick={cekSitasi} disabled={sitasiLoading} className={btnChip} title="Deteksi sitasi palsu/yatim — GRATIS, tanpa kredit">
                 <Ico n="shield" /> {sitasiLoading ? 'Memeriksa...' : 'Cek Sitasi'}
               </button>
@@ -2039,16 +2013,16 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                 <button onClick={downloadWord} className={`${btnChip} col-span-2`} title="Unduh naskah (.docx)"><Ico n="download" /> {proyek?.tahap === 'proposal' ? 'Unduh Proposal' : 'Unduh Word'}</button>
               )}
               <button onClick={downloadRis} className={btnChip} title="Berkas .ris berisi referensi proyek untuk diimpor ke Mendeley/Zotero/EndNote — bukan untuk dibuka di Word"><Ico n="download" /> RIS (Mendeley)</button>
-              <Link href="/dashboard/plagiasi" className={`${btnChip} inline-flex`} title="Cek Plagiasi"><Ico n="shield" /> Cek Plagiasi</Link>
-              <button onClick={downloadPpt} disabled={pptLoading} className={btnChip} title="Buat slide presentasi (.pptx) dari isi proyek ini">
-                <Ico n="presentation" /> {pptLoading ? 'Membuat...' : 'PPT'}
-              </button>
+              <Link href={`/dashboard/plagiasi?proyek=${id}`} className={`${btnChip} inline-flex`} title="Cek Plagiasi"><Ico n="shield" /> Cek Plagiasi</Link>
+              <Link href={`/dashboard/generate-ppt?proyek=${id}`} className={`${btnChip} inline-flex`} title="Buat slide presentasi (.pptx) di halaman Generate PPT">
+                <Ico n="presentation" /> PPT
+              </Link>
               <button onClick={cekSitasi} disabled={sitasiLoading} className={btnChip} title="Deteksi sitasi palsu/yatim — GRATIS, tanpa kredit">
                 <Ico n="shield" /> {sitasiLoading ? 'Memeriksa...' : 'Cek Sitasi'}
               </button>
-              <button onClick={prediksiSoal} disabled={soalLoading || !text} className={btnChip} title="Daftar pertanyaan & jawaban sidang dalam bentuk teks">
-                <Ico n="help" /> {soalLoading ? 'Menyusun...' : 'Sidang'}
-              </button>
+              <Link href={`/dashboard/simulasi?proyek=${id}`} className={`${btnChip} inline-flex`} title="Latihan sidang lisan dengan penguji AI — halaman Simulasi Sidang">
+                <Ico n="help" /> Simulasi Sidang
+              </Link>
               <button onClick={openSetelan} className={btnChip} title="Atur NIM, prodi, fakultas, universitas, dan pembimbing untuk halaman muka">
                 <Ico n="settings" /> Data Identitas
               </button>
@@ -2208,9 +2182,9 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                 <h3 className="mt-2 text-lg font-bold text-text-primary">Selamat! Penelitian Anda sudah selesai 🎓✨</h3>
                 <p className="mt-1 text-sm text-text-secondary">Semua bab sudah lengkap. Lanjut siapkan presentasi atau latihan sidang? 💪</p>
                 <div className="mt-3 flex flex-wrap justify-center gap-2">
-                  <button onClick={downloadPpt} disabled={pptLoading} className={btnChip} title="Buat slide presentasi (.pptx) dari isi proyek ini">
-                    <Ico n="presentation" /> {pptLoading ? 'Membuat...' : 'Buat PPT 📊'}
-                  </button>
+                  <Link href={`/dashboard/generate-ppt?proyek=${id}`} className={`${btnChip} inline-flex`} title="Buat slide presentasi (.pptx) di halaman Generate PPT">
+                    <Ico n="presentation" /> Buat PPT 📊
+                  </Link>
                   <button onClick={prediksiSoal} disabled={soalLoading} className={btnChip} title="Daftar pertanyaan & jawaban dalam bentuk teks">
                     <Ico n="help" /> {soalLoading ? 'Menyusun...' : 'Buat Pertanyaan Sidang 🎤'}
                   </button>

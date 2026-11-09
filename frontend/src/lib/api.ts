@@ -154,12 +154,12 @@ export async function apiUpload(path: string, file: File) {
   return json;
 }
 
-export async function apiDownloadPptx(jenis: string, materi: string, judul: string) {
+export async function apiDownloadPptx(jenis: string, materi: string, judul: string, warna?: { utama: string; aksen: string }) {
   const token = await authToken();
   const res = await fetch(`${API}/api/files/pptx`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ jenis, materi, judul }),
+    body: JSON.stringify({ jenis, materi, judul, warna }),
   });
   if (!res.ok) throw new ApiError((await res.json().catch(() => ({}))).error || 'Generate PPTX gagal', res.status);
   const blob = await res.blob();

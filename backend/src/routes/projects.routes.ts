@@ -2439,8 +2439,14 @@ router.post('/:id/jobs/olah', requireAuthOrKey, (req: AuthRequest, res, next) =>
 router.post('/:id/jobs/ppt', requireAuthOrKey, async (req: AuthRequest, res) => {
   try {
     const id = String(req.params.id);
-    const { jenis = 'sempro', materi = '', judul = 'Presentasi' } = req.body || {};
+    const { jenis = 'sempro', materi = '', judul = 'Presentasi', warna } = req.body || {};
     if (String(materi).length < 50) return res.status(400).json({ error: 'Materi minimal 50 karakter (isi proyek dulu).' });
+    const hex = (v: any, fallback: string) => {
+      const s = String(v || '').replace(/[^0-9a-fA-F]/g, '').slice(0, 6);
+      return s.length === 6 ? s : fallback;
+    };
+    const warnaUtama = hex(warna?.utama, '1E3A8A');
+    const warnaAksen = hex(warna?.aksen, 'F59E0B');
     const { data: p, error } = await db().from('projects').select('id').eq('id', id).eq('user_id', req.userId!).single();
     if (error || !p) return res.status(404).json({ error: 'Proyek tidak ditemukan' });
 
@@ -2478,12 +2484,12 @@ router.post('/:id/jobs/ppt', requireAuthOrKey, async (req: AuthRequest, res) => 
       pptx.defineLayout({ name: 'W16x9', width: 13.33, height: 7.5 });
       pptx.layout = 'W16x9';
       const titleSlide = pptx.addSlide();
-      titleSlide.background = { color: '1E3A8A' };
+      titleSlide.background = { color: warnaUtama };
       titleSlide.addText(String(judul).slice(0, 80), { x: 0.5, y: 2.5, w: 12.3, h: 1.2, fontSize: 32, bold: true, color: 'FFFFFF', align: 'center' });
-      titleSlide.addText(jenis === 'sempro' ? 'Seminar Proposal' : 'Seminar Hasil', { x: 0.5, y: 4, w: 12.3, h: 0.8, fontSize: 20, color: 'F59E0B', align: 'center' });
+      titleSlide.addText(jenis === 'sempro' ? 'Seminar Proposal' : 'Seminar Hasil', { x: 0.5, y: 4, w: 12.3, h: 0.8, fontSize: 20, color: warnaAksen, align: 'center' });
       for (const s of slides.slice(0, 18)) {
         const sl = pptx.addSlide();
-        sl.addText(String(s.title || '').slice(0, 90), { x: 0.5, y: 0.3, w: 12.3, h: 0.9, fontSize: 26, bold: true, color: '1E3A8A' });
+        sl.addText(String(s.title || '').slice(0, 90), { x: 0.5, y: 0.3, w: 12.3, h: 0.9, fontSize: 26, bold: true, color: warnaUtama });
         sl.addText((s.points || []).map((q) => ({ text: '• ' + String(q).slice(0, 220), options: { fontSize: 16, breakLine: true } })), { x: 0.7, y: 1.5, w: 11.9, h: 5.3, color: '222222' });
       }
       const buf = (await pptx.write({ outputType: 'nodebuffer' })) as Buffer;
