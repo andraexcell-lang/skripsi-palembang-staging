@@ -1,0 +1,34 @@
+# Blueprint Render untuk backend SkripsiPlg (staging).
+# Pakai: Render -> New -> Blueprint -> pilih repo ini -> Apply.
+# Nilai bertanda sync:false akan ditanyakan sekali saat Apply (rahasia tidak
+# disimpan di repo).
+services:
+  - type: web
+    name: skripsi-palembang-staging-api
+    runtime: node
+    plan: free
+    region: singapore
+    rootDir: backend
+    # NODE_ENV=production membuat npm ci melewati devDependencies, padahal
+    # TypeScript ada di sana. --include=dev memaksa ikut terpasang.
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: node dist/index.js
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 22.16.0
+      - key: NODE_ENV
+        value: production
+      - key: BILLING_MOCK
+        value: "0"
+      # Wajib ada (dicek saat boot di config/gemini.ts) walau tidak dipakai lagi:
+      # permintaan AI diarahkan ke pool lewat entri app_settings.ai_models.
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
