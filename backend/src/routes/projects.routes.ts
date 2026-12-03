@@ -6,7 +6,7 @@ import { requireAuthOrKey } from '../middleware/apiKey';
 import { supabaseAdmin, supabaseAnon } from '../config/supabase';
 import { consumeCredits, getBalance, addCredits, FEATURE_COSTS } from '../services/credits.service';
 import { generateContent, generateContentStream } from '../services/ai.service';
-import { arahanPrompt, arahanSubUntukBab } from '../services/prompt.service';
+import { arahanPrompt, arahanSubUntukBab, KATEGORI_PROMPT } from '../services/prompt.service';
 import { analisisSPSS, parseTabelPenuh } from '../services/olahdata.service';
 import { analisisSmartPLS } from '../services/smartpls.service';
 import { analisisEViews } from '../services/eviews.service';
@@ -453,28 +453,58 @@ export function varianFor(p?: { metode?: string; jenis?: string } | null): Varia
   return base;
 }
 
-// Union semua sub-bab dari seluruh varian proyek — dipakai katalog prompt
-// Dashboard Admin (tab Mesin) agar setiap sub-bab bisa diberi arahan, apa pun
-// metode/jenis karyanya. Satu key hanya tampil sekali (label pertama ditemukan).
-export function semuaSubPrompt(): { key: string; label: string; grup: string }[] {
-  const probe: Array<{ metode?: string; jenis?: string }> = [
-    { metode: 'Kuantitatif' }, { metode: 'Kualitatif' }, { metode: 'Penelitian Tindakan Kelas' },
-    { metode: 'Kajian Pustaka' }, { metode: 'Mixed Methods' }, { metode: 'R&D' }, { metode: 'Eksakta' },
-    { metode: 'Hukum Normatif' }, { metode: 'Hukum Empiris' },
-    { jenis: 'tesis' }, { jenis: 'disertasi' }, { jenis: 'tesis_tridinanti' },
-  ];
+// Sub-bab per KATEGORI TUGAS (Skripsi S1 Kuantitatif/Kualitatif/Hukum/…, Tesis S2,
+// Tesis MM, Disertasi S3). Id diselaraskan dengan KATEGORI_PROMPT di prompt.service.
+const PROBE_KATEGORI: Record<string, Array<{ metode?: string; jenis?: string }>> = {
+  'skripsi-kuantitatif': [{ metode: 'Kuantitatif' }],
+  'skripsi-kualitatif': [{ metode: 'Kualitatif' }],
+  'skripsi-hukum': [{ metode: 'Hukum Normatif' }, { metode: 'Hukum Empiris' }],
+  'skripsi-ptk': [{ metode: 'PTK' }],
+  'skripsi-lain': [
+    { metode: 'Studi Pustaka' }, { metode: 'R&D' }, { metode: 'Mixed Method' }, { metode: 'Eksperimen / Rekayasa' },
+  ],
+  'tesis-kuantitatif': [{ metode: 'Kuantitatif', jenis: 'tesis' }],
+  'tesis-kualitatif': [{ metode: 'Kualitatif', jenis: 'tesis' }],
+  'tesis-lain': [
+    { metode: 'Hukum Normatif', jenis: 'tesis' }, { metode: 'Hukum Empiris', jenis: 'tesis' },
+    { metode: 'PTK', jenis: 'tesis' }, { metode: 'Studi Pustaka', jenis: 'tesis' },
+    { metode: 'Mixed Method', jenis: 'tesis' }, { metode: 'R&D', jenis: 'tesis' },
+    { metode: 'Eksperimen / Rekayasa', jenis: 'tesis' },
+  ],
+  'tesis-mm': [{ jenis: 'tesis_tridinanti' }],
+  disertasi: [
+    { metode: 'Kuantitatif', jenis: 'disertasi' }, { metode: 'Kualitatif', jenis: 'disertasi' },
+    { metode: 'Hukum Normatif', jenis: 'disertasi' }, { metode: 'Hukum Empiris', jenis: 'disertasi' },
+    { metode: 'PTK', jenis: 'disertasi' }, { metode: 'Studi Pustaka', jenis: 'disertasi' },
+    { metode: 'Mixed Method', jenis: 'disertasi' },
+  ],
+};
+
+// Union semua sub-bab per kategori tugas — dipakai katalog prompt Dashboard Admin
+// (tab Mesin) agar tiap sub-bab bisa diberi arahan sesuai jenis karyanya. Satu key
+// hanya tampil sekali; `kategori` berisi semua kategori tempat key itu dipakai.
+export function semuaSubPrompt(): { key: string; label: string; grup: string; kategori: string[] }[] {
   const namaBab: Record<string, string> = { bab1: 'Bab I', bab2: 'Bab II', bab3: 'Bab III', bab4: 'Bab IV', bab5: 'Bab V', lampiran: 'Lampiran' };
   const urut = ['bab1', 'bab2', 'bab3', 'bab4', 'bab5', 'lampiran'];
-  const map = new Map<string, { key: string; label: string; grup: string }>();
-  for (const p of probe) {
-    const v = varianFor(p);
-    for (const bab of urut) {
-      for (const s of (v[bab]?.subs || [])) {
-        if (!map.has(s.key)) map.set(s.key, { key: s.key, label: s.label, grup: `Sub-Bab · ${namaBab[bab]}` });
+  const map = new Map<string, { key: string; label: string; grup: string; kategori: Set<string> }>();
+  for (const kat of KATEGORI_PROMPT) {
+    const probes = PROBE_KATEGORI[kat.id];
+    if (!probes) continue;
+    for (const probe of probes) {
+      const v = varianFor(probe);
+      for (const bab of urut) {
+        for (const s of (v[bab]?.subs || [])) {
+          let e = map.get(s.key);
+          if (!e) {
+            e = { key: s.key, label: `${NOMOR_BAB[bab]}.x ${s.label}`, grup: `Sub-Bab · ${namaBab[bab]}`, kategori: new Set() };
+            map.set(s.key, e);
+          }
+          e.kategori.add(kat.id);
+        }
       }
     }
   }
-  return Array.from(map.values());
+  return Array.from(map.values()).map((e) => ({ key: e.key, label: e.label, grup: e.grup, kategori: Array.from(e.kategori) }));
 }
 
 // Bentuk lama { bab: { bab, subs: ['1.1 Label', ...] } } — konsumen /meta/outline, studio, taskpane

@@ -7,7 +7,7 @@ import {
   MODELS, daftarModel, muatPengaturanModel, statusModel, tesModel, EntriModel,
 } from '../services/ai.service';
 import {
-  daftarPrompt, muatPengaturanPrompt, jumlahPromptTerisi, kunciPromptSah,
+  daftarPrompt, muatPengaturanPrompt, jumlahPromptTerisi, kunciPromptSah, KATEGORI_PROMPT,
 } from '../services/prompt.service';
 import { semuaSubPrompt } from './projects.routes';
 
@@ -290,10 +290,10 @@ router.delete('/users/:id', requireAdmin, async (req: AuthRequest, res: Response
 router.get('/prompts', requireAdmin, async (_req: Request, res: Response) => {
   try {
     const subs = semuaSubPrompt().map((s) => ({
-      key: `sub:${s.key}`, label: s.label, grup: s.grup, jenis: 'sub' as const,
+      key: `sub:${s.key}`, label: s.label, grup: s.grup, jenis: 'sub' as const, kategori: s.kategori,
     }));
     const units = daftarPrompt(subs);
-    res.json({ units, terisi: jumlahPromptTerisi(units) });
+    res.json({ units, terisi: jumlahPromptTerisi(units), kategori: KATEGORI_PROMPT });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }

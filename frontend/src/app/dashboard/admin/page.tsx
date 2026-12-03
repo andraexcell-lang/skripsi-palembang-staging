@@ -33,7 +33,9 @@ type UnitPrompt = {
   bawaan?: string;
   arahan?: string;
   terisi?: boolean;
+  kategori?: string[];
 };
+type KategoriPrompt = { id: string; label: string };
 
 /* ————— bantuan ————— */
 const inputCls =
@@ -78,6 +80,8 @@ export default function DashboardAdmin() {
   // Tab Mesin
   const [units, setUnits] = useState<UnitPrompt[]>([]);
   const [draft, setDraft] = useState<Record<string, string>>({});
+  const [kategori, setKategori] = useState<KategoriPrompt[]>([]);
+  const [katAktif, setKatAktif] = useState('');
   const [cariPrompt, setCariPrompt] = useState('');
   const [muatPrompt, setMuatPrompt] = useState(false);
 
@@ -253,8 +257,15 @@ export default function DashboardAdmin() {
     try {
       const r = await apiGet('/api/admin/prompts');
       const list: UnitPrompt[] = r.units || [];
+      const kats: KategoriPrompt[] = r.kategori || [];
       setUnits(list);
+      setKategori(kats);
       setDraft(Object.fromEntries(list.map((u) => [u.key, u.arahan || ''] as [string, string])));
+      setKatAktif((prev) => {
+        if (kats.some((k) => k.id === prev)) return prev;
+        const ada = kats.find((k) => list.some((u) => (u.kategori || []).includes(k.id)));
+        return ada ? ada.id : '';
+      });
     } catch (e: any) {
       beri(e.message || 'Gagal memuat katalog prompt', 'err');
     } finally {
@@ -316,12 +327,16 @@ export default function DashboardAdmin() {
     );
   }
 
-  // Turunan untuk tab Mesin: filter pencarian + status perubahan.
+  // Turunan untuk tab Mesin: kategori tugas + filter pencarian + status perubahan.
   const qPrompt = cariPrompt.trim().toLowerCase();
-  const tampilPrompt = units.filter((u) => !qPrompt || `${u.label} ${u.grup} ${u.key}`.toLowerCase().includes(qPrompt));
+  const katTersedia = kategori.filter((k) => units.some((u) => (u.kategori || []).includes(k.id)));
+  const unitKategori = katAktif ? units.filter((u) => (u.kategori || []).includes(katAktif)) : units;
+  const tampilPrompt = unitKategori.filter((u) => !qPrompt || `${u.label} ${u.grup} ${u.key}`.toLowerCase().includes(qPrompt));
   const grupPrompt = Array.from(new Set(tampilPrompt.map((u) => u.grup)));
   const adaPerubahan = units.some((u) => (draft[u.key] || '') !== (u.arahan || ''));
   const jmlTerisi = units.filter((u) => (draft[u.key] || '').trim()).length;
+  const jmlKategori = unitKategori.length;
+  const terisiKategori = unitKategori.filter((u) => (draft[u.key] || '').trim()).length;
 
   return (
     <div className="flex-1 overflow-y-auto p-3 lg:p-5">
@@ -610,20 +625,44 @@ export default function DashboardAdmin() {
         {tab === 'mesin' && (
           <div className="space-y-3">
             <div className="rounded-xl border border-border-subtle bg-bg-surface p-4 text-sm text-text-secondary">
-              Isi <b>arahan tambahan</b> per bab, sub-bab, atau fitur AI. Arahan <b>ditambahkan</b> ke prompt bawaan
-              (bukan mengganti struktur, aturan sitasi, atau target panjang yang sudah teruji), jadi aman untuk mengarahkan
-              gaya &amp; penekanan. Kosongkan sebuah kolom lalu simpan untuk menghapus arahannya. Berlaku maksimal 60 detik
-              setelah disimpan.
+              Pilih <b>jenis tugas/karya</b> lebih dulu (mis. Skripsi S1 Kuantitatif, Tesis MM, Disertasi S3, atau Ubah
+              Skripsi → Artikel), lalu atur <b>arahan tambahan</b> untuk bab, sub-bab, dan fitur AI yang dipakai tugas itu.
+              Arahan <b>ditambahkan</b> ke prompt bawaan (tidak mengganti struktur, aturan sitasi, atau target panjang),
+              jadi aman untuk mengarahkan gaya &amp; penekanan. Satu arahan sub-bab dipakai bersama oleh semua tugas yang
+              memakai sub-bab tersebut. Kosongkan lalu simpan untuk menghapus; berlaku maksimal 60 detik setelah disimpan.
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {katTersedia.map((k) => {
+                const n = units.filter((u) => (u.kategori || []).includes(k.id)).length;
+                const aktif = k.id === katAktif;
+                return (
+                  <button
+                    key={k.id}
+                    type="button"
+                    onClick={() => setKatAktif(k.id)}
+                    className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                      aktif
+                        ? 'border-brand-primary bg-brand-primary text-white'
+                        : 'border-border-strong text-text-secondary hover:bg-bg-surface-hover hover:text-text-primary'
+                    }`}
+                  >
+                    {k.label} <span className={aktif ? 'text-white/70' : 'text-text-muted'}>({n})</span>
+                  </button>
+                );
+              })}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <input
                 className={`${inputCls} max-w-sm`}
-                placeholder="Cari bab / sub-bab / fitur..."
+                placeholder="Cari bab / sub-bab / fitur di kategori ini..."
                 value={cariPrompt}
                 onChange={(ev) => setCariPrompt(ev.target.value)}
               />
-              <span className="text-xs text-text-muted">{jmlTerisi} dari {units.length} unit terisi</span>
+              <span className="text-xs text-text-muted">
+                {terisiKategori}/{jmlKategori} unit kategori ini terisi · total {jmlTerisi}/{units.length}
+              </span>
               {adaPerubahan && (
                 <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-600 dark:text-amber-400">
                   belum disimpan

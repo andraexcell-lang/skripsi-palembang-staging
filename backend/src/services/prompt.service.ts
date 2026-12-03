@@ -63,7 +63,77 @@ export type UnitPrompt = {
   jenis: JenisPrompt;
   ket?: string;
   bawaan?: string;
+  /** Id kategori tugas (lihat KATEGORI_PROMPT). Satu unit bisa masuk >1 kategori. */
+  kategori?: string[];
 };
+
+/**
+ * Kategori tugas/jenis karya untuk mengelompokkan tab Mesin.
+ * `id` dipakai bersama oleh katalog sub-bab dinamis (lihat routes/projects).
+ */
+export const KATEGORI_PROMPT: { id: string; label: string }[] = [
+  { id: 'skripsi-kuantitatif', label: 'Skripsi (S1) · Kuantitatif' },
+  { id: 'skripsi-kualitatif', label: 'Skripsi (S1) · Kualitatif' },
+  { id: 'skripsi-hukum', label: 'Skripsi (S1) · Hukum (Normatif/Empiris)' },
+  { id: 'skripsi-ptk', label: 'Skripsi (S1) · PTK' },
+  { id: 'skripsi-lain', label: 'Skripsi (S1) · Pustaka / R&D / Mixed / Eksakta' },
+  { id: 'tesis-kuantitatif', label: 'Tesis (S2) · Kuantitatif' },
+  { id: 'tesis-kualitatif', label: 'Tesis (S2) · Kualitatif' },
+  { id: 'tesis-lain', label: 'Tesis (S2) · Hukum / PTK / Pustaka / Mixed / R&D' },
+  { id: 'tesis-mm', label: 'Tesis MM (Tridinanti · PLS-SEM)' },
+  { id: 'disertasi', label: 'Disertasi (S3)' },
+  { id: 'artikel', label: 'Ubah Skripsi → Artikel' },
+  { id: 'alat', label: 'Alat AI & Olah Data' },
+  { id: 'umum', label: 'Umum / Lainnya' },
+];
+
+/** Kategori naskah (bab & sub-bab) — semua jenjang karya tulis. */
+const KAT_TULIS = KATEGORI_PROMPT
+  .map((k) => k.id)
+  .filter((id) => !['artikel', 'alat', 'umum'].includes(id));
+
+/**
+ * Pemetaan fitur AI ke kategori. Fitur yang membantu penulisan naskah masuk ke
+ * semua jenjang; alat mandiri (parafrase, olah data, dst.) masuk "Alat AI".
+ */
+const KAT_FITUR: Record<string, string[]> = {
+  'fitur:artikel': ['artikel'],
+  'fitur:karil': ['artikel'],
+  'fitur:abstrak': ['artikel', ...KAT_TULIS],
+  'fitur:kata_pengantar': ['artikel', ...KAT_TULIS],
+  'fitur:tambah_sitasi': ['artikel', ...KAT_TULIS],
+  'fitur:ppt': [...KAT_TULIS],
+  'fitur:tinjau': [...KAT_TULIS],
+  'fitur:sesuaikan': [...KAT_TULIS],
+  'fitur:perkaya': [...KAT_TULIS],
+  'fitur:ringkas': [...KAT_TULIS],
+  'fitur:penjelasan': [...KAT_TULIS],
+  'fitur:tambah_sub': [...KAT_TULIS],
+  'fitur:parafrase': ['alat'],
+  'fitur:plagiasi': ['alat'],
+  'fitur:novelty': ['alat'],
+  'fitur:kelayakan': ['alat'],
+  'fitur:brainstorming': ['alat'],
+  'fitur:chat': ['alat'],
+  'fitur:revisi': ['alat'],
+  'fitur:olahdata': ['alat'],
+  'fitur:transkripsi': ['alat'],
+  'fitur:kualitatif': ['alat'],
+  'fitur:dokumen': ['alat'],
+  'fitur:visual': ['alat'],
+  'fitur:tuton_tugas': ['alat'],
+  'fitur:tuton_diskusi': ['alat'],
+  'fitur:sidang_15': ['alat'],
+  'fitur:sidang_30': ['alat'],
+};
+
+/** Kategori efektif sebuah unit: eksplisit → aturan jenis → fallback "umum". */
+function kategoriUnit(u: UnitPrompt): string[] {
+  if (u.kategori && u.kategori.length) return u.kategori;
+  if (u.jenis === 'bab') return [...KAT_TULIS];
+  if (u.jenis === 'fitur') return KAT_FITUR[u.key] || ['alat'];
+  return [];
+}
 
 /**
  * Katalog unit prompt yang bisa disetel admin. Ini juga menjadi acuan validasi
@@ -162,14 +232,29 @@ export function kunciPromptSah(key: string): boolean {
  */
 export function daftarPrompt(extraSub: UnitPrompt[] = []) {
   const peta = new Map<string, UnitPrompt>();
-  for (const u of KATALOG_PROMPT) peta.set(u.key, u);
-  for (const u of extraSub) if (!peta.has(u.key)) peta.set(u.key, u);
-  const units = Array.from(peta.values());
-  return units.map((u) => ({
-    ...u,
-    arahan: bacaArahan(u.key),
-    terisi: !!bacaArahan(u.key),
-  }));
+  for (const u of KATALOG_PROMPT) peta.set(u.key, { ...u });
+  // Gabungkan unit dinamis (mis. sub-bab dari varian): pertahankan katalog statis
+  // bila sudah ada, tetapi UNION kategori & lengkapi grup yang masih kosong.
+  for (const u of extraSub) {
+    const ada = peta.get(u.key);
+    if (ada) {
+      const set = new Set([...(ada.kategori || []), ...(u.kategori || [])]);
+      ada.kategori = Array.from(set);
+      if (!ada.grup && u.grup) ada.grup = u.grup;
+    } else {
+      peta.set(u.key, { ...u });
+    }
+  }
+  const units = Array.from(peta.values()).map((u) => {
+    const kategori = kategoriUnit(u);
+    return {
+      ...u,
+      kategori: kategori.length ? kategori : ['umum'],
+      arahan: bacaArahan(u.key),
+      terisi: !!bacaArahan(u.key),
+    };
+  });
+  return units;
 }
 
 /** Jumlah unit (dari daftar yang diberikan) yang punya arahan tersimpan. */
