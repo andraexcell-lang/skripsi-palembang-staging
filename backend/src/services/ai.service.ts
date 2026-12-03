@@ -245,11 +245,13 @@ async function* streamOpenAI(e: EntriModel, prompt: string): AsyncGenerator<stri
       if (!line.startsWith("data:")) continue;
       const data = line.slice(5).trim();
       if (data === "[DONE]") return;
+      let j: any;
       try {
-        const j = JSON.parse(data);
-        const t = j.choices?.[0]?.delta?.content;
-        if (t) yield t;
-      } catch { /* potongan tak lengkap — abaikan */ }
+        j = JSON.parse(data);
+      } catch { continue; /* potongan tak lengkap */ }
+      if (j && j.error) throw new Error(`openai: ${String((j.error && j.error.message) || j.error).slice(0, 200)}`);
+      const t = j.choices?.[0]?.delta?.content;
+      if (t) yield t;
     }
   }
 }

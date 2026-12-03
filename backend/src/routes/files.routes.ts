@@ -7,6 +7,7 @@ import { requireAdmin } from '../middleware/admin';
 import { supabaseAdmin, supabaseAnon } from '../config/supabase';
 import { consumeCredits, addCredits, FEATURE_COSTS } from '../services/credits.service';
 import { generateContent } from '../services/ai.service';
+import { arahanPrompt } from '../services/prompt.service';
 import { analisisSPSS } from '../services/olahdata.service';
 import { analisisSmartPLS } from '../services/smartpls.service';
 import { analisisEViews } from '../services/eviews.service';
@@ -479,7 +480,8 @@ router.post('/pptx', requireAuthOrKey, async (req: AuthRequest, res) => {  try {
       throw e;
     }
     const outline = await generateContent(
-      `Buatkan outline ${jenis === 'sempro' ? 'Seminar Proposal (10 slide)' : 'Seminar Hasil (12 slide)'} dari materi berikut. Format JSON array: [{"title":"...","points":["...","..."]}]. Hanya JSON, tanpa markdown fence.\n\n${String(materi).slice(0, 8000)}`
+      `Buatkan outline ${jenis === 'sempro' ? 'Seminar Proposal (10 slide)' : 'Seminar Hasil (12 slide)'} dari materi berikut. Format JSON array: [{"title":"...","points":["...","..."]}]. Hanya JSON, tanpa markdown fence.\n\n${String(materi).slice(0, 8000)}` +
+      arahanPrompt('fitur:ppt')
     ).catch(async (e) => {
       await addCredits(req.userId!, 8, 'refund:pptx-gagal').catch(() => {});
       throw e;
@@ -551,7 +553,8 @@ router.post('/spss', requireAuth, upload.single('file'), async (req: AuthRequest
     let interpretasi = 'Lihat tabel hasil olah data pada bagian "lengkap".';
     try {
       interpretasi = await generateContent(
-        `Berperan sebagai dosen statistik. Ringkas hasil olah data berikut dalam 2 paragraf Bahasa Indonesia akademik (jangan mengubah/mengarang angka):\n${hasil.markdown.slice(0, 8000)}`
+        `Berperan sebagai dosen statistik. Ringkas hasil olah data berikut dalam 2 paragraf Bahasa Indonesia akademik (jangan mengubah/mengarang angka):\n${hasil.markdown.slice(0, 8000)}` +
+        arahanPrompt('fitur:olahdata')
       );
     } catch { /* narasi opsional — angka tetap dari mesin deterministik */ }
 

@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import { apiGet, apiPost, apiPut } from '@/lib/api';
+import { apiGet, apiPost, apiPut, apiDelete } from '@/lib/api';
 import { DAFTAR_FITUR, perbaruiFlags } from '@/lib/fitur';
 
 /* ————— tipe ————— */
@@ -16,6 +16,24 @@ type Entri = {
 };
 type HasilTes = { ok: boolean; pesan: string; ms?: number };
 type Status = { urutanAktif: number; entri: any[] } | null;
+type UserBaris = {
+  id: string;
+  email: string;
+  full_name?: string | null;
+  plan?: string | null;
+  credits?: number | null;
+  created_at?: string | null;
+};
+type UnitPrompt = {
+  key: string;
+  label: string;
+  grup: string;
+  jenis: 'bab' | 'sub' | 'fitur';
+  ket?: string;
+  bawaan?: string;
+  arahan?: string;
+  terisi?: boolean;
+};
 
 /* ————— bantuan ————— */
 const inputCls =
@@ -44,7 +62,7 @@ function Saklar({ nyala, onChange, label }: { nyala: boolean; onChange: (v: bool
 export default function DashboardAdmin() {
   const [memeriksa, setMemeriksa] = useState(true);
   const [admin, setAdmin] = useState(false);
-  const [tab, setTab] = useState<'model' | 'fitur'>('model');
+  const [tab, setTab] = useState<'model' | 'fitur' | 'user' | 'mesin'>('model');
 
   const [models, setModels] = useState<Entri[]>([]);
   const [status, setStatus] = useState<Status>(null);
@@ -52,6 +70,16 @@ export default function DashboardAdmin() {
   const [tes, setTes] = useState<Record<number, HasilTes>>({});
   const [sibuk, setSibuk] = useState(false);
   const [pesan, setPesan] = useState<{ teks: string; jenis: 'ok' | 'err' } | null>(null);
+
+  // Tab User
+  const [users, setUsers] = useState<UserBaris[]>([]);
+  const [cariUser, setCariUser] = useState('');
+  const [muatUser, setMuatUser] = useState(false);
+  // Tab Mesin
+  const [units, setUnits] = useState<UnitPrompt[]>([]);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [cariPrompt, setCariPrompt] = useState('');
+  const [muatPrompt, setMuatPrompt] = useState(false);
 
   const beri = useCallback((teks: string, jenis: 'ok' | 'err' = 'ok') => {
     setPesan({ teks, jenis });
@@ -152,6 +180,122 @@ export default function DashboardAdmin() {
     }
   };
 
+  /* ————— aksi user ————— */
+  const muatUsers = useCallback(async (q = '') => {
+    setMuatUser(true);
+    try {
+      const r = await apiGet(`/api/admin/users${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+      setUsers(r.items || []);
+    } catch (e: any) {
+      beri(e.message || 'Gagal memuat user', 'err');
+    } finally {
+      setMuatUser(false);
+    }
+  }, [beri]);
+
+  const ubahUser = (id: string, patch: Partial<UserBaris>) =>
+    setUsers((ls) => ls.map((u) => (u.id === id ? { ...u, ...patch } : u)));
+
+  const simpanUser = async (u: UserBaris) => {
+    try {
+      await apiPut(`/api/admin/users/${u.id}`, {
+        plan: u.plan, full_name: u.full_name, credits: u.credits,
+      });
+      beri(`User ${u.email} tersimpan.`);
+    } catch (e: any) {
+      beri(e.message || 'Gagal menyimpan user', 'err');
+    }
+  };
+
+  const tambahKredit = async (u: UserBaris) => {
+    const inp = prompt(`Tambah/kurangi kredit untuk ${u.email} (mis. 10 atau -5):`, '10');
+    if (inp === null) return;
+    const delta = parseInt(inp, 10);
+    if (!Number.isFinite(delta) || delta === 0) { beri('Angka kredit tidak valid', 'err'); return; }
+    try {
+      const r = await apiPost(`/api/admin/users/${u.id}/credits`, { delta });
+      ubahUser(u.id, { credits: r.sesudah });
+      beri(`Kredit ${u.email}: ${r.sebelum} → ${r.sesudah}.`);
+    } catch (e: any) {
+      beri(e.message || 'Gagal ubah kredit', 'err');
+    }
+  };
+
+  const resetSandi = async (u: UserBaris) => {
+    if (!confirm(`Buat tautan reset password untuk ${u.email}?`)) return;
+    try {
+      const r = await apiPost(`/api/admin/users/${u.id}/reset-password`, {});
+      if (r.link) {
+        try { await navigator.clipboard.writeText(r.link); } catch { /* abaikan */ }
+        prompt(`Tautan reset (sudah disalin ke clipboard). Kirim ke ${u.email}:`, r.link);
+      } else {
+        beri(r.pesan || 'Tautan reset dibuat.', 'ok');
+      }
+    } catch (e: any) {
+      beri(e.message || 'Gagal reset password', 'err');
+    }
+  };
+
+  const hapusUser = async (u: UserBaris) => {
+    if (!confirm(`HAPUS permanen akun ${u.email}? Tindakan ini tidak bisa dibatalkan.`)) return;
+    try {
+      await apiDelete(`/api/admin/users/${u.id}`);
+      setUsers((ls) => ls.filter((x) => x.id !== u.id));
+      beri(`Akun ${u.email} dihapus.`);
+    } catch (e: any) {
+      beri(e.message || 'Gagal menghapus user', 'err');
+    }
+  };
+
+  /* ————— aksi mesin (prompt) ————— */
+  const muatPrompts = useCallback(async () => {
+    setMuatPrompt(true);
+    try {
+      const r = await apiGet('/api/admin/prompts');
+      const list: UnitPrompt[] = r.units || [];
+      setUnits(list);
+      setDraft(Object.fromEntries(list.map((u) => [u.key, u.arahan || ''] as [string, string])));
+    } catch (e: any) {
+      beri(e.message || 'Gagal memuat katalog prompt', 'err');
+    } finally {
+      setMuatPrompt(false);
+    }
+  }, [beri]);
+
+  const simpanPrompts = async () => {
+    setSibuk(true);
+    try {
+      const r = await apiPut('/api/admin/prompts', { prompts: draft });
+      beri(`Prompt tersimpan — ${r.terisi} unit terisi.`);
+      await muatPrompts();
+    } catch (e: any) {
+      beri(e.message || 'Gagal menyimpan prompt', 'err');
+    } finally {
+      setSibuk(false);
+    }
+  };
+
+  const resetPrompts = async () => {
+    if (!confirm('Hapus SEMUA arahan prompt tambahan dan kembali ke bawaan sistem?')) return;
+    setSibuk(true);
+    try {
+      await apiPost('/api/admin/prompts/reset', {});
+      await muatPrompts();
+      beri('Arahan prompt dikembalikan ke bawaan.');
+    } catch (e: any) {
+      beri(e.message || 'Gagal reset prompt', 'err');
+    } finally {
+      setSibuk(false);
+    }
+  };
+
+  /* ————— muat data saat ganti tab ————— */
+  useEffect(() => {
+    if (!admin) return;
+    if (tab === 'user' && !users.length) void muatUsers();
+    if (tab === 'mesin' && !units.length) void muatPrompts();
+  }, [admin, tab, users.length, units.length, muatUsers, muatPrompts]);
+
   /* ————— guard ————— */
   if (memeriksa) {
     return (
@@ -172,6 +316,13 @@ export default function DashboardAdmin() {
     );
   }
 
+  // Turunan untuk tab Mesin: filter pencarian + status perubahan.
+  const qPrompt = cariPrompt.trim().toLowerCase();
+  const tampilPrompt = units.filter((u) => !qPrompt || `${u.label} ${u.grup} ${u.key}`.toLowerCase().includes(qPrompt));
+  const grupPrompt = Array.from(new Set(tampilPrompt.map((u) => u.grup)));
+  const adaPerubahan = units.some((u) => (draft[u.key] || '') !== (u.arahan || ''));
+  const jmlTerisi = units.filter((u) => (draft[u.key] || '').trim()).length;
+
   return (
     <div className="flex-1 overflow-y-auto p-3 lg:p-5">
       <div className="mx-auto max-w-5xl space-y-4 pb-12">
@@ -179,7 +330,7 @@ export default function DashboardAdmin() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold text-text-primary">Dashboard Admin</h1>
-            <p className="text-sm text-text-secondary">Kelola model AI (router/provider) &amp; saklar fitur aplikasi.</p>
+            <p className="text-sm text-text-secondary">Kelola model AI, saklar fitur, akun user, &amp; arahan prompt (Mesin).</p>
           </div>
           {pesan && (
             <div
@@ -194,7 +345,7 @@ export default function DashboardAdmin() {
 
         {/* Tab */}
         <div className="flex items-center gap-1 rounded-lg bg-bg-base p-1">
-          {(['model', 'fitur'] as const).map((t) => (
+          {(['model', 'fitur', 'user', 'mesin'] as const).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -202,7 +353,7 @@ export default function DashboardAdmin() {
                 tab === t ? 'bg-bg-surface text-brand-primary shadow-sm' : 'text-text-secondary hover:text-text-primary'
               }`}
             >
-              {t === 'model' ? 'Model AI' : 'Fitur'}
+              {t === 'model' ? 'Model AI' : t === 'fitur' ? 'Fitur' : t === 'user' ? 'User' : 'Mesin'}
             </button>
           ))}
         </div>
@@ -355,6 +506,179 @@ export default function DashboardAdmin() {
                 })}
               </div>
             ))}
+          </div>
+        )}
+
+        {/* ————— TAB USER ————— */}
+        {tab === 'user' && (
+          <div className="space-y-3">
+            <div className="rounded-xl border border-border-subtle bg-bg-surface p-4 text-sm text-text-secondary">
+              Daftar akun terdaftar. Ubah <b>plan</b>, <b>kredit</b>, atau <b>nama</b> lalu klik Simpan pada barisnya.
+              <b> Reset sandi</b> membuat tautan pemulihan sekali-pakai untuk dikirim ke user. <b>Hapus</b> menghilangkan
+              akun dari autentikasi. Semua aksi butuh service-role di server.
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                className={`${inputCls} max-w-xs`}
+                placeholder="Cari email / nama..."
+                value={cariUser}
+                onChange={(ev) => setCariUser(ev.target.value)}
+                onKeyDown={(ev) => { if (ev.key === 'Enter') void muatUsers(cariUser); }}
+              />
+              <button className={btnOutline} onClick={() => void muatUsers(cariUser)} disabled={muatUser}>
+                {muatUser ? 'Memuat...' : 'Cari / Segarkan'}
+              </button>
+              {!!cariUser && (
+                <button className={btnKecil} onClick={() => { setCariUser(''); void muatUsers(''); }}>Bersihkan</button>
+              )}
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-border-subtle bg-bg-surface">
+              <table className="w-full min-w-[820px] text-sm">
+                <thead>
+                  <tr className="border-b border-border-subtle text-left text-xs uppercase text-text-muted">
+                    <th className="px-3 py-2.5 font-bold">Email</th>
+                    <th className="px-3 py-2.5 font-bold">Nama</th>
+                    <th className="px-3 py-2.5 font-bold">Plan</th>
+                    <th className="px-3 py-2.5 font-bold">Kredit</th>
+                    <th className="px-3 py-2.5 font-bold">Terdaftar</th>
+                    <th className="px-3 py-2.5 text-right font-bold">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {users.map((u) => (
+                    <tr key={u.id} className="border-b border-border-subtle/60 last:border-0">
+                      <td className="px-3 py-2">
+                        <p className="font-medium text-text-primary">{u.email}</p>
+                        <p className="text-[11px] text-text-muted">{u.id.slice(0, 8)}…</p>
+                      </td>
+                      <td className="px-3 py-2">
+                        <input
+                          className={inputCls}
+                          value={u.full_name || ''}
+                          placeholder="(belum diisi)"
+                          onChange={(ev) => ubahUser(u.id, { full_name: ev.target.value })}
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        <select className={inputCls} value={u.plan || 'free'} onChange={(ev) => ubahUser(u.id, { plan: ev.target.value })}>
+                          <option value="free">free</option>
+                          <option value="pro">pro</option>
+                          <option value="premium">premium</option>
+                          <option value="admin">admin</option>
+                        </select>
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="flex items-center gap-1">
+                          <input
+                            className={`${inputCls} w-20`}
+                            type="number"
+                            min={0}
+                            value={u.credits ?? 0}
+                            onChange={(ev) => ubahUser(u.id, { credits: parseInt(ev.target.value, 10) || 0 })}
+                          />
+                          <button className={btnKecil} title="Tambah/kurangi cepat" onClick={() => tambahKredit(u)}>±</button>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 text-xs text-text-muted">
+                        {u.created_at ? new Date(u.created_at).toLocaleDateString('id-ID') : '—'}
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button className={btnKecil} onClick={() => simpanUser(u)}>Simpan</button>
+                          <button className={btnKecil} onClick={() => resetSandi(u)}>Reset sandi</button>
+                          <button className={`${btnKecil} text-red-500`} onClick={() => hapusUser(u)}>Hapus</button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {!users.length && (
+                    <tr>
+                      <td colSpan={6} className="px-3 py-6 text-center text-sm text-text-muted">
+                        {muatUser ? 'Memuat...' : 'Belum ada user.'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* ————— TAB MESIN ————— */}
+        {tab === 'mesin' && (
+          <div className="space-y-3">
+            <div className="rounded-xl border border-border-subtle bg-bg-surface p-4 text-sm text-text-secondary">
+              Isi <b>arahan tambahan</b> per bab, sub-bab, atau fitur AI. Arahan <b>ditambahkan</b> ke prompt bawaan
+              (bukan mengganti struktur, aturan sitasi, atau target panjang yang sudah teruji), jadi aman untuk mengarahkan
+              gaya &amp; penekanan. Kosongkan sebuah kolom lalu simpan untuk menghapus arahannya. Berlaku maksimal 60 detik
+              setelah disimpan.
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                className={`${inputCls} max-w-sm`}
+                placeholder="Cari bab / sub-bab / fitur..."
+                value={cariPrompt}
+                onChange={(ev) => setCariPrompt(ev.target.value)}
+              />
+              <span className="text-xs text-text-muted">{jmlTerisi} dari {units.length} unit terisi</span>
+              {adaPerubahan && (
+                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-600 dark:text-amber-400">
+                  belum disimpan
+                </span>
+              )}
+              <div className="ml-auto flex items-center gap-2">
+                <button className={btnPrimer} onClick={simpanPrompts} disabled={sibuk || !adaPerubahan}>
+                  {sibuk ? 'Menyimpan...' : 'Simpan semua'}
+                </button>
+                <button className={btnOutline} onClick={muatPrompts} disabled={sibuk}>Muat ulang</button>
+                <button className={btnOutline} onClick={resetPrompts} disabled={sibuk}>Reset ke bawaan</button>
+              </div>
+            </div>
+
+            {grupPrompt.map((g) => (
+              <div key={g} className="overflow-hidden rounded-xl border border-border-subtle bg-bg-surface">
+                <div className="border-b border-border-subtle bg-bg-base px-4 py-2.5 text-[10px] font-bold uppercase tracking-widest text-text-muted">
+                  {g}
+                </div>
+                <div className="divide-y divide-border-subtle/60">
+                  {tampilPrompt.filter((u) => u.grup === g).map((u) => {
+                    const val = draft[u.key] ?? '';
+                    const berubah = val !== (u.arahan || '');
+                    return (
+                      <div key={u.key} className="p-3">
+                        <div className="mb-1 flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-semibold text-text-primary">{u.label}</p>
+                          <code className="rounded bg-bg-base px-1 text-[10px] text-text-muted">{u.key}</code>
+                          {val.trim() && (
+                            <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">terisi</span>
+                          )}
+                          {berubah && (
+                            <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">diubah</span>
+                          )}
+                        </div>
+                        {u.ket && <p className="mb-1 text-xs text-text-muted">{u.ket}</p>}
+                        <textarea
+                          className={`${inputCls} min-h-[72px] resize-y font-mono text-xs`}
+                          value={val}
+                          placeholder="Tulis arahan tambahan untuk unit ini (boleh dikosongkan)..."
+                          onChange={(ev) => setDraft((d) => ({ ...d, [u.key]: ev.target.value }))}
+                        />
+                        {u.bawaan && <p className="mt-1 text-[11px] text-text-muted">Perilaku bawaan: {u.bawaan}</p>}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+
+            {!tampilPrompt.length && (
+              <div className="rounded-xl border border-border-subtle bg-bg-surface p-6 text-center text-sm text-text-muted">
+                {muatPrompt ? 'Memuat katalog prompt...' : 'Tidak ada unit yang cocok.'}
+              </div>
+            )}
           </div>
         )}
       </div>

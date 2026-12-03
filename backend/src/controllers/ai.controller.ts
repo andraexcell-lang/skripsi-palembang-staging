@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { aiQueue, jobResults } from '../services/queue.service';
 import { generateContent } from '../services/ai.service';
+import { arahanPrompt } from '../services/prompt.service';
 import { AuthRequest } from '../middleware/auth';
 import { consumeCredits, FEATURE_COSTS } from '../services/credits.service';
 
@@ -25,8 +26,9 @@ export const requestGeneration = async (req: AuthRequest, res: Response) => {
 
     console.log(`User ${req.userId} feature=${feature} prompt: ${prompt.substring(0, 50)}...`);
 
-    // Bypass BullMQ/Redis untuk respons langsung (jalur TS port 5000)
-    const result = await generateContent(prompt);
+    // Bypass BullMQ/Redis untuk respons langsung (jalur TS port 5000).
+    // Arahan admin (tab Mesin) ditambahkan sesuai `feature` yang dikirim klien.
+    const result = await generateContent(prompt + arahanPrompt('fitur:' + feature));
 
     // Return final result directly
     res.status(200).json({

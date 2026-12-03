@@ -6,6 +6,7 @@ import { requireAuthOrKey } from '../middleware/apiKey';
 import { supabaseAdmin, supabaseAnon } from '../config/supabase';
 import { consumeCredits, getBalance, addCredits, FEATURE_COSTS } from '../services/credits.service';
 import { generateContent, generateContentStream } from '../services/ai.service';
+import { arahanPrompt, arahanSubUntukBab } from '../services/prompt.service';
 import { analisisSPSS, parseTabelPenuh } from '../services/olahdata.service';
 import { analisisSmartPLS } from '../services/smartpls.service';
 import { analisisEViews } from '../services/eviews.service';
@@ -377,6 +378,9 @@ Sertakan narasi justifikasi teoritis dan bukti empiris ringkas sebelum merumuska
     }
   }
 
+  // Arahan tambahan dari Dashboard Admin (tab Mesin) untuk sub-bab ini.
+  if (key) panduan += arahanPrompt('sub:' + key);
+
   return {
     panduan,
     kata,
@@ -447,6 +451,30 @@ export function varianFor(p?: { metode?: string; jenis?: string } | null): Varia
     return terapkanOverlay(base, jenis === 'disertasi' ? [...OVERLAY_TESIS, ...OVERLAY_DISERTASI] : OVERLAY_TESIS);
   }
   return base;
+}
+
+// Union semua sub-bab dari seluruh varian proyek — dipakai katalog prompt
+// Dashboard Admin (tab Mesin) agar setiap sub-bab bisa diberi arahan, apa pun
+// metode/jenis karyanya. Satu key hanya tampil sekali (label pertama ditemukan).
+export function semuaSubPrompt(): { key: string; label: string; grup: string }[] {
+  const probe: Array<{ metode?: string; jenis?: string }> = [
+    { metode: 'Kuantitatif' }, { metode: 'Kualitatif' }, { metode: 'Penelitian Tindakan Kelas' },
+    { metode: 'Kajian Pustaka' }, { metode: 'Mixed Methods' }, { metode: 'R&D' }, { metode: 'Eksakta' },
+    { metode: 'Hukum Normatif' }, { metode: 'Hukum Empiris' },
+    { jenis: 'tesis' }, { jenis: 'disertasi' }, { jenis: 'tesis_tridinanti' },
+  ];
+  const namaBab: Record<string, string> = { bab1: 'Bab I', bab2: 'Bab II', bab3: 'Bab III', bab4: 'Bab IV', bab5: 'Bab V', lampiran: 'Lampiran' };
+  const urut = ['bab1', 'bab2', 'bab3', 'bab4', 'bab5', 'lampiran'];
+  const map = new Map<string, { key: string; label: string; grup: string }>();
+  for (const p of probe) {
+    const v = varianFor(p);
+    for (const bab of urut) {
+      for (const s of (v[bab]?.subs || [])) {
+        if (!map.has(s.key)) map.set(s.key, { key: s.key, label: s.label, grup: `Sub-Bab · ${namaBab[bab]}` });
+      }
+    }
+  }
+  return Array.from(map.values());
 }
 
 // Bentuk lama { bab: { bab, subs: ['1.1 Label', ...] } } — konsumen /meta/outline, studio, taskpane
@@ -1140,7 +1168,9 @@ export function babPrompt(bab: string, p: any, refs: { doi: string; title: strin
       ? 'kisi-kisi wawancara/pedoman wawancara, daftar informan, contoh transkrip, lembar observasi'
       : 'kisi-kisi kuisioner, daftar pernyataan per indikator skala Likert, contoh lembar jawaban responden'} serta Lembar Pernyataan/Afirasi. Susun per bagian bernomor 6.1, 6.2, dst. gunakan tabel Markdown bila membantu.\n`}${scopeNote}${outlineNote}${SITASI}${SITASI_KUTIP}`,
   };
-  return map[bab] || map.bab1;
+  // Arahan dari Dashboard Admin (targeted per bab + per sub-bab) — aditif.
+  const arahanAdmin = arahanSubUntukBab((v[bab] && v[bab].subs) || []) + arahanPrompt(bab);
+  return (map[bab] || map.bab1) + arahanAdmin;
 }
 
 /* =====================================================================
@@ -1437,6 +1467,12 @@ router.post('/:id/generate-bab-stream', requireAuthOrKey, async (req: AuthReques
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
+    // Buka aliran segera + denyut tiap 10 detik. Tanpa ini, proxy (Cloudflare
+    // Tunnel) memutus koneksi pada 100 detik saat model masih menulis.
+    res.flushHeaders?.();
+    const denyut = setInterval(() => { try { res.write(': menunggu\n\n'); } catch { } }, 10000);
+    res.on('close', () => clearInterval(denyut));
+    res.on('finish', () => clearInterval(denyut));
     const send = (ev: string, data: any) => res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`);
     if ((p.content || {})[bab] && !force) {
       send('cached', true);
@@ -1477,11 +1513,19 @@ router.post('/:id/generate-bab-stream', requireAuthOrKey, async (req: AuthReques
     // Sambung HANYA bila struktur sub-bab wajib belum lengkap (anti-duplikasi).
     while (lanjut < 4 && perluSambungBab(bab, p, full, targetChars)) {
       send('lanjut', { lanjut: lanjut + 1, targetChars: full.length });
-      const sambung = await generateContent(promptLanjutanBab(bab, p, full, targetChars), 2).catch(() => '');
+      const promptLanjut = promptLanjutanBab(bab, p, full, targetChars);
+      // Lewat jalur STREAM (bukan generateContent) supaya tidak kena batas 100
+      // detik Cloudflare saat menyambung bab panjang.
+      let sambung = '';
+      try {
+        for await (const t of generateContentStream(promptLanjut)) {
+          sambung += t;
+          send('chunk', { t: bersihTeks(t) });
+        }
+      } catch { sambung = ''; }
       if (!sambung || sambung.trim().length < 50) break;
       lanjut++;
       full += '\n\n' + sambung;
-      for (const w of String(sambung).split(/(\s+)/)) send('chunk', { t: bersihTeks(w) });
     }
     const content = { ...(p.content || {}), [bab]: normalisasiBab(full) };
     await db().from('projects').update({ content, updated_at: new Date().toISOString() }).eq('id', id);
@@ -1620,7 +1664,8 @@ router.post('/:id/generate-artikel', requireAuthOrKey, async (req: AuthRequest, 
     const lang = scopus ? 'English (akademik, siap submit Scopus Q1-Q4)' : 'Indonesia (akademik, siap submit Sinta)';
     const refs = await crossrefTop(kataKunci(p.judul), 10);
     const text = await generateContent(
-      `Susun artikel jurnal lengkap berbahasa ${lang} dengan struktur: Judul, Abstrak + kata kunci, Pendahuluan, Metode, Hasil & Pembahasan, Kesimpulan, Daftar Pustaka (APA, gunakan referensi nyata di bawah + bodynote di tiap bagian). Judul: ${p.judul}. Metode: ${p.metode}.${refBlock(refs)}\nJangan mengarang DOI/judul di luar daftar. Tulis siap submit.`
+      `Susun artikel jurnal lengkap berbahasa ${lang} dengan struktur: Judul, Abstrak + kata kunci, Pendahuluan, Metode, Hasil & Pembahasan, Kesimpulan, Daftar Pustaka (APA, gunakan referensi nyata di bawah + bodynote di tiap bagian). Judul: ${p.judul}. Metode: ${p.metode}.${refBlock(refs)}\nJangan mengarang DOI/judul di luar daftar. Tulis siap submit.` +
+      arahanPrompt('fitur:artikel')
     );
     await db().from('projects').update({ content: { ...(p.content || {}), artikel: text }, updated_at: new Date().toISOString() }).eq('id', id);
     res.json({ text, refs });
@@ -2467,7 +2512,8 @@ router.post('/:id/jobs/ppt', requireAuthOrKey, async (req: AuthRequest, res) => 
       if (ctx.dibatal()) throw new Error('Tugas dibatalkan');
       ctx.set(20, 'Menyusun outline...');
       const outline = await generateContent(
-        `Buatkan outline ${jenis === 'sempro' ? 'Seminar Proposal (10 slide)' : 'Seminar Hasil (12 slide)'} dari materi berikut. Format JSON array: [{"title":"...","points":["...","..."]}]. Hanya JSON, tanpa markdown fence.\n\n${String(materi).slice(0, 8000)}`
+        `Buatkan outline ${jenis === 'sempro' ? 'Seminar Proposal (10 slide)' : 'Seminar Hasil (12 slide)'} dari materi berikut. Format JSON array: [{"title":"...","points":["...","..."]}]. Hanya JSON, tanpa markdown fence.\n\n${String(materi).slice(0, 8000)}` +
+        arahanPrompt('fitur:ppt')
       );
       if (ctx.dibatal()) throw new Error('Tugas dibatalkan');
       let slides: { title: string; points: string[] }[] = [];
@@ -2596,7 +2642,8 @@ router.post('/:id/front-matter', requireAuthOrKey, async (req: AuthRequest, res)
       `Hasil WAJIB teks polos: tanpa markdown (** atau #), tanpa placeholder dalam kurung siku, ` +
       `dan JANGAN tulis baris judul "KATA PENGANTAR" (judul sudah ditulis panel). ` +
       `JANGAN pula menulis blok tanda tangan (baris "Penulis,", nama, NIM, atau tanggal penutup) — ` +
-      `panel otomatis menambahkannya setelah kata pengantar.`
+      `panel otomatis menambahkannya setelah kata pengantar.` +
+      arahanPrompt('fitur:kata_pengantar')
     );
     res.json({
       judul: p.judul, nama: ident.nama || '', nim: ident.nim || '',
@@ -2664,6 +2711,12 @@ router.post('/:id/generate-subbab-stream', requireAuthOrKey, async (req: AuthReq
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
+    // Buka aliran segera + denyut tiap 10 detik. Tanpa ini, proxy (Cloudflare
+    // Tunnel) memutus koneksi pada 100 detik saat model masih menulis.
+    res.flushHeaders?.();
+    const denyut = setInterval(() => { try { res.write(': menunggu\n\n'); } catch { } }, 10000);
+    res.on('close', () => clearInterval(denyut));
+    res.on('finish', () => clearInterval(denyut));
     const send = (ev: string, data: any) => res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`);
     if ((p.content || {})[key] && !force) {
       send('Cached', true);
@@ -2794,7 +2847,8 @@ router.post('/:id/generate-abstrak', requireAuthOrKey, async (req: AuthRequest, 
       `Bagian 1 = ABSTRAK bahasa Indonesia: 1 paragraf 150-200 kata, diakhiri baris "Kata kunci: ..." (3-5 kata kunci urut abjad).\n` +
       `Bagian 2 = ABSTRACT bahasa Inggris: terjemahan setara, diakhiri baris "Keywords: ...".\n\n` +
       `Pisahkan kedua bagian HANYA dengan satu baris penanda PERSIS berikut (tanpa teks lain di baris itu):\n===ABSTRACT===\n` +
-      `Jangan tulis judul "ABSTRAK"/"ABSTRACT" di dalam teks — judul sudah dibuat sistem.`
+      `Jangan tulis judul "ABSTRAK"/"ABSTRACT" di dalam teks — judul sudah dibuat sistem.` +
+      arahanPrompt('fitur:abstrak')
     );
     const { abstrak, abstract } = pisahAbstrak(teksGabungan);
     const content = { ...(pr.content || {}), abstrak: abstrak || teksGabungan.trim(), abstract };
@@ -2814,7 +2868,8 @@ router.post('/:id/tambah-sitasi', requireAuthOrKey, async (req: AuthRequest, res
     const refs = await crossrefTop(pr.judul, 4, pr.min_year);
     if (!refs.length) return res.status(404).json({ error: 'Tidak ada referensi cocok' });
     const text = await generateContent(
-      `Tulis 1 paragraf akademik (80-120 kata) relevan dengan "${bab}" untuk judul ${pr.judul}, dengan 2-3 bodynote ${pr.citation_style || 'APA 7th'} dari referensi berikut (jangan karang di luar daftar):\n${refs.map((r, i) => `${i + 1}. ${r.authors} (${r.year}). ${r.title}. https://doi.org/${r.doi}`).join('\n')}`
+      `Tulis 1 paragraf akademik (80-120 kata) relevan dengan "${bab}" untuk judul ${pr.judul}, dengan 2-3 bodynote ${pr.citation_style || 'APA 7th'} dari referensi berikut (jangan karang di luar daftar):\n${refs.map((r, i) => `${i + 1}. ${r.authors} (${r.year}). ${r.title}. https://doi.org/${r.doi}`).join('\n')}` +
+      arahanPrompt('fitur:tambah_sitasi')
     );
     const content = { ...(pr.content || {}), [bab]: String(pr.content?.[bab] || '') + '\n\n' + text };
     await db().from('projects').update({ content, updated_at: new Date().toISOString() }).eq('id', id);
@@ -2836,7 +2891,8 @@ router.post('/:id/generate-karil', requireAuthOrKey, async (req: AuthRequest, re
     }
     const refs = await crossrefTop(kataKunci(pr.judul), 10, pr.min_year);
     const text = await generateContent(
-      `Susun KARYA ILMIAH UT (MKWI4560) berbahasa Indonesia, sistematika: Judul, Identitas (Nama/NIM/UPBJJ), Abstrak 150-200 kata + 3-5 kata kunci abjad, Pendahuluan, Metode, Hasil dan Pembahasan, Simpulan dan Saran, Daftar Pustaka APA (min 10 sumber, 5 jurnal 5 tahun terakhir). Penulis: mahasiswa pertama. Judul: ${pr.judul}.\n${refs.map((r, i) => `${i + 1}. ${r.authors} (${r.year}). ${r.title}. https://doi.org/${r.doi}`).join('\n')}\nJangan mengarang DOI.`
+      `Susun KARYA ILMIAH UT (MKWI4560) berbahasa Indonesia, sistematika: Judul, Identitas (Nama/NIM/UPBJJ), Abstrak 150-200 kata + 3-5 kata kunci abjad, Pendahuluan, Metode, Hasil dan Pembahasan, Simpulan dan Saran, Daftar Pustaka APA (min 10 sumber, 5 jurnal 5 tahun terakhir). Penulis: mahasiswa pertama. Judul: ${pr.judul}.\n${refs.map((r, i) => `${i + 1}. ${r.authors} (${r.year}). ${r.title}. https://doi.org/${r.doi}`).join('\n')}\nJangan mengarang DOI.` +
+      arahanPrompt('fitur:karil')
     );
     const content = { ...(pr.content || {}), karil: text };
     await db().from('projects').update({ content, updated_at: new Date().toISOString() }).eq('id', id);
@@ -3856,7 +3912,8 @@ router.post('/:id/tinjau', requireAuthOrKey, async (req: AuthRequest, res) => {
         `Kamu dosen pembimbing dan penguji skripsi yang kritis. Analisis draf skripsi berikut (judul: ${pr.judul}; metode: ${pr.metode}).\n` +
         `${teks.slice(0, 30000)}\n\n` +
         `Balas HANYA JSON valid tanpa teks lain, tanpa markdown, dengan struktur (ketiga kunci wajib ada dan berisi butir):\n` +
-        `{"kelebihan":["3-5 butir spesifik yang sudah baik"],"kekurangan":["4-6 butir paling rawan diperiksa penguji, konkret + lokasi sub-babnya"],"pertanyaan":["4-6 pertanyaan penguji yang paling mungkin diajukan beserta inti jawabannya"]}`
+        `{"kelebihan":["3-5 butir spesifik yang sudah baik"],"kekurangan":["4-6 butir paling rawan diperiksa penguji, konkret + lokasi sub-babnya"],"pertanyaan":["4-6 pertanyaan penguji yang paling mungkin diajukan beserta inti jawabannya"]}` +
+        arahanPrompt('fitur:tinjau')
       );
     } catch (e: any) {
       await addCreditsRefund(req.userId!, 'tinjau', `refund:${id}:tinjau-gagal`);
@@ -3894,7 +3951,8 @@ router.post('/:id/tinjau', requireAuthOrKey, async (req: AuthRequest, res) => {
       try {
         const out2 = await generateContent(
           `Dari draf skripsi berikut (judul: ${pr.judul}; metode: ${pr.metode}), buatkan 4-6 pertanyaan penguji sidang yang paling mungkin diajukan beserta inti jawabannya.\n` +
-          `${teks.slice(0, 8000)}\n\nBalas HANYA JSON valid: {"pertanyaan":["..."]}`
+          `${teks.slice(0, 8000)}\n\nBalas HANYA JSON valid: {"pertanyaan":["..."]}` +
+          arahanPrompt('fitur:tinjau')
         );
         const j2: any = parseJson<any>(out2, {});
         const v = Array.isArray(j2.pertanyaan) ? j2.pertanyaan
@@ -3940,7 +3998,8 @@ router.post('/:id/sesuaikan', requireAuthOrKey, async (req: AuthRequest, res) =>
         `--- KERANGKA BERPIKIR saat ini ---\n${kerangka.slice(0, 2000) || '(belum ada)'}\n\n` +
         `--- BAB III (metode) ---\n${String(c.bab3 || '').slice(0, 6000) || '(belum ada)'}\n\n` +
         `Balas HANYA JSON valid tanpa markdown, tanpa penjelasan:\n` +
-        `{"tujuan":"isi paragraf tujuan penelitian baru (tanpa judul sub-bab), tiap butik rumusan masalah sejajar","hipotesis":"isi hipotesis baru tanpa judul sub-bab (kosong bila kualitatif/hipotesis tidak ada)","kerangka":"isi kerangka berpikir baru tanpa judul sub-bab","catatan_bab3":["3-5 butir penyesuaian Bab III yang perlu kamu lakukan manual"]}`
+        `{"tujuan":"isi paragraf tujuan penelitian baru (tanpa judul sub-bab), tiap butik rumusan masalah sejajar","hipotesis":"isi hipotesis baru tanpa judul sub-bab (kosong bila kualitatif/hipotesis tidak ada)","kerangka":"isi kerangka berpikir baru tanpa judul sub-bab","catatan_bab3":["3-5 butir penyesuaian Bab III yang perlu kamu lakukan manual"]}` +
+        arahanPrompt('fitur:sesuaikan')
       );
     } catch (e: any) {
       await addCreditsRefund(req.userId!, 'sesuaikan', `refund:${id}:sesuaikan-gagal`);
@@ -4112,7 +4171,8 @@ router.post('/:id/perkaya', requireAuthOrKey, async (req: AuthRequest, res) => {
         `dimensi/indikator tambahan, pandangan ahli lain, contoh penerapan, serta data atau angka bila relevan. ` +
         `Jangan menyalin atau menyatakan ulang kalimat yang sudah ada, jangan membuat judul/penomoran baru. ` +
         `Gaya akademis Indonesia, paragraf rapi tanpa markdown.` +
-        (refs.length ? `\nBoleh menarik referensi dari daftar ini dan sitasi dengan format (Penulis, Tahun):\n${refBlock(refs)}` : '')
+        (refs.length ? `\nBoleh menarik referensi dari daftar ini dan sitasi dengan format (Penulis, Tahun):\n${refBlock(refs)}` : '') +
+        arahanPrompt('fitur:perkaya')
       );
     } catch (e: any) {
       if (!gratis && plan !== 'admin') await addCreditsRefund(req.userId!, 'perkaya', `refund:${id}:perkaya-gagal`);
@@ -4172,7 +4232,8 @@ router.post('/:id/ringkas', requireAuthOrKey, async (req: AuthRequest, res) => {
         `Tulis VERSI RINGKAS yang menggantikan isi di atas, target sekitar ${target} karakter (45–60% panjang aslinya). ` +
         `WAJIB dipertahankan: seluruh sitasi (Penulis, Tahun) yang ada, angka/temuan penting, dan alur argumen utama. ` +
         `Jangan menambah klaim, data, atau sitasi baru. Jangan menulis judul sub-bab atau penomoran. ` +
-        `Gaya akademis Indonesia, paragraf rapi tanpa markdown.`
+        `Gaya akademis Indonesia, paragraf rapi tanpa markdown.` +
+        arahanPrompt('fitur:ringkas')
       );
     } catch (e: any) {
       if (plan !== 'admin') await addCreditsRefund(req.userId!, 'ringkas', `refund:${id}:ringkas-gagal`);
@@ -4224,7 +4285,8 @@ router.post('/:id/penjelasan', requireAuthOrKey, async (req: AuthRequest, res) =
       `3. Istilah atau konsep kunci yang wajib dipahami (jelaskan singkat).\n` +
       `4. Dua atau tiga pertanyaan yang mungkin diajukan penguji tentang bagian ini, beserta jawaban singkatnya.\n` +
       `5. Satu atau dua saran perbaikan yang konkret.\n` +
-      `Jangan mengubah atau menulis ulang naskah. Jangan mengarang angka atau sitasi baru.`
+      `Jangan mengubah atau menulis ulang naskah. Jangan mengarang angka atau sitasi baru.` +
+      arahanPrompt('fitur:penjelasan')
     );
 
     res.json({ ok: true, penjelasan: String(hasil || '').trim() });
@@ -4278,7 +4340,8 @@ router.post('/:id/sub-bab/tambah', requireAuthOrKey, async (req: AuthRequest, re
           `Tulis 2-4 paragraf akademis yang runtut dan relevan dengan konteks bab. Bahasa Indonesia baku, teks polos tanpa markdown, ` +
           `tanpa judul/penomoran (judul dibuat sistem). ` +
           (arahan ? `Arahan tambahan: ${String(arahan).slice(0, 300)}. ` : '') +
-          `Jangan mengarang angka hasil penelitian atau sitasi baru bila tidak ada dasarnya.`
+          `Jangan mengarang angka hasil penelitian atau sitasi baru bila tidak ada dasarnya.` +
+          arahanPrompt('fitur:tambah_sub')
         ) || '').trim();
       } catch (e: any) {
         if (plan !== 'admin') await addCreditsRefund(req.userId!, 'tambah_sub', `refund:${id}:tambah-sub-gagal`);

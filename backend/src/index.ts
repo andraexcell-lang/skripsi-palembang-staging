@@ -13,6 +13,7 @@ import docsRoutes from './routes/docs.routes';
 import adminRoutes from './routes/admin.routes';
 import flagsRoutes from './routes/flags.routes';
 import { muatPengaturanModel } from './services/ai.service';
+import { muatPengaturanPrompt } from './services/prompt.service';
 import { siapkanAntrean } from './services/jobqueue.service';
 
 dotenv.config();
@@ -64,7 +65,11 @@ app.listen(port, () => {
   void siapkanAntrean();
   // Muat daftar model dari Dashboard Admin (app_settings 'ai_models'); gagal = pakai default
   void muatPengaturanModel();
+  // Muat arahan prompt (Dashboard Admin → tab Mesin) ke memori.
+  void muatPengaturanPrompt();
   // Sinkron berkala dengan DB: perubahan daftar model di Dashboard Admin
   // (mis. menambah entri gateway/cadangan) langsung terpakai tanpa restart proses.
   setInterval(() => { void muatPengaturanModel(); }, 60_000);
+  // Sinkron berkala arahan prompt agar perubahan berlaku tanpa restart.
+  setInterval(() => { void muatPengaturanPrompt(); }, 60_000);
 });
