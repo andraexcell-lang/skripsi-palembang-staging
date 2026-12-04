@@ -309,7 +309,7 @@ export default function BuatSkripsiPage() {
                 <option value="">Semua tahun</option>
                 {TAHUN.map((y) => <option key={y} value={y}>{y}</option>)}
               </select>
-              <p className="text-[10px] text-text-muted mt-1">Berlaku untuk jurnal. Buku teori & metodologi dibebaskan.</p>
+              <p className="text-[10px] text-text-muted mt-1">Berlaku untuk jurnal dan buku (sampai tahun berjalan). Buku metodologi hanya untuk Bab III.</p>
             </div>
             <div>
               <label className="text-xs font-bold text-text-primary block mb-1">Asal referensi</label>

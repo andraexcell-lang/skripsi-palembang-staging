@@ -1,0 +1,645 @@
+/**
+ * Revisi naskah deterministik (11 poin penyesuaian owner).
+ *
+ * Diterapkan saat EKSPOR (dan dapat dipakai ulang) agar naskah final DOCX
+ * selalu memenuhi aturan tanpa bergantung pada kepatuhan model bahasa:
+ *  1. paragraf 3–5 baris (rapikanParagraf) — panjang baris ditaksir dari
+ *     lebar teks A4 Tridinanti (margin 3,5/3,0 cm, TNR 12, spasi 1,5).
+ *  4. sapu frasa terlarang (SapuFrasaTerlarang).
+ *  5. 1.3 Pembatasan Masalah → 2 paragraf mengalir.
+ *  6. indikator Bab II tanpa "Saya" (tanpaSaya).
+ *  7. paragraf penutup tiap variabel Bab II (tutupVariabelBab2).
+ *  8. buang kalimat non-definisi (moderasi) & glitch Arab.
+ * 10. buang narasi setelah tabel "Hasil Penelitian yang Relevan".
+ *  3. bodynote APA 7 versi Inggris (& / et al.).
+ */
+
+import { dimensiDariBab2 } from './sinkronDimensi';
+
+const URUT: ('Y' | 'Z' | 'X1' | 'X2')[] = ['Y', 'Z', 'X1', 'X2'];
+
+/** Hilangkan imbuhan "Saya " di awal indikator → jadikan frasa (pokok 6). */
+export function tanpaSaya(teks: string): string {
+  const s = String(teks ?? '').trim();
+  const m = s.match(/^Saya\s+([\s\S]+)$/i);
+  if (m) return m[1].charAt(0).toLowerCase() + m[1].slice(1);
+  return s;
+}
+
+/** Balikkan frasa indikator menjadi pernyataan kuesioner (Lampiran tetap kalimat). */
+export function pernyataanKuesioner(frasa: string): string {
+  const s = String(frasa ?? '').trim();
+  if (!s) return s;
+  if (/^[a-z]/.test(s)) return `Saya ${s}`;
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** Buang semua karakter/skrip Arab (glitch transliterasi, pokok 8). */
+function buangGlitchArab(t: string): string {
+  return t.replace(/[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]+/g, '');
+}
+
+/** Pokok 4: buang frasa yang dilarang tampil di naskah. */
+export function sapuFrasaTerlarang(t: string): string {
+  let s = String(t ?? '');
+  s = s.replace(/\bResearch gap disusun dari seluruhan jurnal pada daftar mesin referensi sebagai berikut\.?/gi,
+    'Celah penelitian yang mendasari penelitian ini dapat ditelusuri sebagai berikut.');
+  s = s.replace(/\s*dalam Buku Ajar Manajemen Kompensasi/gi, '');
+  s = s.replace(/\s*dalam studi mereka/gi, '');
+  s = s.replace(/(^|[\s(])(?:misalnya|mis)\.[ \t]*/gim, '$1');
+  s = s.replace(/(^|[\s(])(?:misalnya|mis)\s+/gim, '$1');
+  // Istilah internal mesin ("mesin referensi") tidak boleh tampil di naskah.
+  s = s.replace(/daftar\s+jurnal\s+mesin\s+referensi/gi, 'daftar 21 jurnal acuan');
+  s = s.replace(/daftar\s+mesin\s+referensi/gi, 'daftar jurnal acuan');
+  s = s.replace(/mesin\s+referensi/gi, 'jurnal acuan');
+  return s;
+}
+
+/**
+ * Himpunan nama keluarga (surname) yang dikenal dari pool referensi + unggahan.
+ * Dipakai agar nama keluarga dua kata ("Mega Desiana") tidak dipangkas jadi
+ * "Desiana", sementara nama depan ("Jorge Flores") tetap jadi "Flores".
+ */
+function himpunanNamaKeluarga(p: any): Set<string> {
+  const set = new Set<string>();
+  const tambah = (authors: string) => {
+    for (const seg of String(authors || '').split(';')) {
+      const s = seg.trim().replace(/\s+/g, ' ');
+      if (!s) continue;
+      const fam = s.includes(',') ? s.split(',')[0].trim() : s.split(/\s+/).slice(-1)[0];
+      if (fam && fam.length >= 2) set.add(fam.toLowerCase());
+    }
+  };
+  const pool = p?.content?.referensiPool;
+  if (pool) {
+    for (const j of (Array.isArray(pool.jurnal) ? pool.jurnal : [])) tambah(j?.authors);
+    for (const arr of Object.values(pool.bukuPerVar || {})) {
+      for (const b of (Array.isArray(arr) ? arr : []) as any[]) tambah(b?.authors);
+    }
+    for (const d of Object.values(pool.dimSource || {})) {
+      const m = String((d as any)?.label || '').match(/^(.+?)\s*\(\d{4}\)/);
+      if (m) tambah(m[1]);
+    }
+  }
+  for (const r of (Array.isArray(p?.identitas?.refs) ? p.identitas.refs : [])) tambah(r?.authors);
+  return set;
+}
+
+/**
+ * Pokok 3 (revisi owner): bodynote APA 7 versi Inggris — 1 penulis
+ * "Flores (2023)", 2 penulis "Marcelina & Archianti (2024)", 3+ penulis
+ * "Dukhaykh et al. (2026)". Menangani nama depan ("Jorge Flores"), daftar
+ * berpemisah titik-koma ("Dukhaykh, Suad; Al-Humaid, Norah; Al-Ajlan, Nojoud"),
+ * dan kata pengantar ("Menurut …") yang tidak ikut dipangkas.
+ */
+export function bodynoteInggris(t: string, families?: Set<string>): string {
+  let s = String(t ?? '');
+  const famSet = families instanceof Set ? families : new Set<string>();
+  const kenal = (x: string) => famSet.has(String(x).toLowerCase().replace(/\s+/g, ' ').trim());
+  // Token nama: kata berkapital (boleh berhyphen / inisial "O.").
+  const TOK = `[\\p{Lu}](?:\\.[\\p{Lu}]?|[\\p{L}'’\\-])*`;
+  // Pemisah antarnama TIDAK memuat baris baru agar tak melintasi baris tabel.
+  const SEP = `(?:[ \\t]*[,;][ \\t]*(?:(?:dan|serta|and|dkk|&)[ \\t]+)?|[ \\t]+(?:dan|serta|and)[ \\t]+|[ \\t]*&[ \\t]*|[ \\t]+)`;
+  const RUN = `${TOK}(?:${SEP}${TOK}){0,16}`;
+  // Kata pengantar sitasi yang bukan bagian nama.
+  const LEAD = `(?:Menurut|Berdasarkan|Sejalan|Selaras|Seperti|Adapun|Sedangkan|Namun|Sementara|Penelitian|Hasil|Studi|Kajian|Temuan|Data|Uji|Analisis|Teori|Sumber|Tabel|Gambar|Para|Buku|Contoh|Misalnya)`;
+  // Nama keluarga dari satu penulis: "Family, Given" → Family; "Given Family" → Family.
+  const surname = (author: string): string => {
+    const a = String(author || '').trim().replace(/^[,;\s&.]+|[,;\s.]+$/g, '').trim();
+    if (!a) return '';
+    if (a.includes(',')) return a.split(',')[0].replace(/[.\s]+$/, '').trim();
+    if (kenal(a)) return a;
+    const kata = a.split(/\s+/).filter(Boolean);
+    const last = kata[kata.length - 1] || '';
+    if (kata.length > 1 && kenal(last)) return last;
+    return kata.length > 1 ? last : a;
+  };
+  // Normalisasi daftar penulis → APA 7 (1, 2 pakai "&", 3+ jadi "et al.").
+  const rapikan = (list: string): string => {
+    let body = String(list || '').trim();
+    let lead = '';
+    const ml = body.match(new RegExp(`^((?:${LEAD})[ \\t]+)*`, 'u'));
+    if (ml && ml[1]) { lead = ml[1]; body = body.slice(ml[1].length); }
+    let nama: string[];
+    if (body.includes(';')) {
+      nama = body.split(';').map(surname).filter(Boolean);
+    } else {
+      nama = body.replace(/[ \t]*&[ \t]*/g, ', ')
+        .replace(/[ \t]+(?:dan|serta|and)[ \t]+/gi, ', ')
+        .split(',').map(surname).filter(Boolean);
+    }
+    let inti: string;
+    if (!nama.length) inti = body.trim();
+    else if (nama.length === 1) inti = nama[0];
+    else if (nama.length === 2) inti = `${nama[0]} & ${nama[1]}`;
+    else inti = `${nama[0]} et al.`;
+    return `${lead}${inti}`.trim();
+  };
+  // 1) Kutipan naratif: "Menurut Jorge Flores (2023)", "A, B, dan C (2019)".
+  s = s.replace(new RegExp(`(?:^|[\\s(])(${RUN})(?=[ \\t]*\\(\\d{4}[a-z]?\\))`, 'gu'),
+    (m: string, run: string) => m.slice(0, m.length - run.length) + rapikan(run));
+  // 2) Kutipan dalam kurung: "(A, B, dan C, 2019)" / "(A & B, 2019)".
+  s = s.replace(new RegExp(`\\([ \\t]*(${RUN})[ \\t]*,[ \\t]*((?:19|20)\\d{2}[a-z]?)[ \\t]*\\)`, 'gu'),
+    (_m: string, run: string, thn: string) => `(${rapikan(run)}, ${thn})`);
+  // 3) "dkk." → "et al."; rapikan spasi ganda.
+  s = s.replace(/\bdkk\.?/gi, 'et al.');
+  s = s.replace(/[ \t]{2,}/g, ' ');
+  return s;
+}
+
+/**
+ * Daftar Pustaka APA 7: ubah penulis menjadi "Surname, I.; Surname2, I."
+ * ("Dukhaykh, Suad; Al-Humaid, Norah" → "Dukhaykh, S.; Al-Humaid, N.").
+ */
+export function initialsApa(authors: string): string {
+  const raw = String(authors || '').trim();
+  if (!raw) return '';
+  const inisialSatu = (fam: string, given: string): string => {
+    if (!given) return fam;
+    const inisial = (given.replace(/\([^)]*\)/g, ' ').match(/[\p{L}]+/gu) || [])
+      .map((w) => `${w[0].toUpperCase()}.`).join(' ');
+    return inisial ? `${fam}, ${inisial}` : fam;
+  };
+  // Pisah per penulis: ';' ("Fam, Given; Fam, Given") atau daftar koma-APA
+  // ("Hair, J. F., Black, W. C., & Anderson, R. E.") yang TIDAK boleh dianggap
+  // satu penulis bernama depan panjang.
+  let bagian: string[];
+  if (raw.includes(';')) {
+    bagian = raw.split(';');
+  } else {
+    const grup = [...raw.matchAll(/(?:^|[,\s])([\p{Lu}][\p{L}'.\- ]*?),\s*((?:[\p{Lu}]\.\s*)+)/gu)];
+    const ekor = grup.length ? raw.slice(grup[grup.length - 1].index + grup[grup.length - 1][0].length) : '';
+    if (grup.length >= 2 || (grup.length === 1 && /[,&]/.test(ekor))) {
+      bagian = [...raw.replace(/\s*&\s*/g, ', ').matchAll(/([\p{Lu}][\p{L}'.\- ]*?),\s*((?:[\p{Lu}]\.\s*)+)(?=\s*(?:,|$))/gu)]
+        .map((m) => `${m[1].trim()}, ${m[2].trim()}`);
+    } else {
+      bagian = [raw];
+    }
+  }
+  return bagian.map((seg) => {
+    const s = seg.trim().replace(/^[,;&\s]+|[,;&\s]+$/g, '').trim();
+    if (!s) return '';
+    let fam: string;
+    let given: string;
+    if (s.includes(',')) {
+      const i = s.indexOf(',');
+      fam = s.slice(0, i).trim();
+      given = s.slice(i + 1).trim();
+    } else {
+      const kata = s.split(' ');
+      fam = kata.length > 1 ? kata[kata.length - 1] : kata[0];
+      given = kata.length > 1 ? kata.slice(0, -1).join(' ') : '';
+    }
+    return inisialSatu(fam, given);
+  }).filter(Boolean).join('; ');
+}
+
+/** Pokok 8: buang kalimat non-definisi (relasi/moderasi) dari blok "a. Pengertian". */
+function pengertianBersih(bab2: string): string {
+  const lines = String(bab2 ?? '').split('\n');
+  let dalamPengertian = false;
+  const keluar: string[] = [];
+  for (const l of lines) {
+    const t = l.trim();
+    if (/^a\.\s*Pengertian\b/i.test(t)) { dalamPengertian = true; keluar.push(l); continue; }
+    if (/^b\.\s*Faktor/i.test(t) || /^c\.\s*Dimensi/i.test(t)) dalamPengertian = false;
+    if (!dalamPengertian || !t) { keluar.push(l); continue; }
+    // Buang kalimat yang hanya melaporkan efek/moderasi antarvariabel.
+    const kalimat = pecahKalimat(t).filter((s) => !/\bmemoderasi\b/i.test(s));
+    keluar.push(kalimat.join(' ').replace(/\s{2,}/g, ' ').trim());
+  }
+  return keluar.join('\n');
+}
+
+/** Pisah kalimat dengan perlindungan singkatan umum. */
+export function pecahKalimat(t: string): string[] {
+  const prot = String(t ?? '')
+    .replace(/\b(et al|dkk|dsb|dll|No|Vol|hlm|Gambar|Tabel|Prof|Dr|Ir|Hj|vs|etc)\.(\s)/gi, '$1\u0000$2')
+    .replace(/\b([A-Z])\.(\s+[A-Z])/g, '$1\u0000$2');
+  return prot.split(/(?<=[.!?])\s+/).map((s) => s.replace(/\u0000/g, '.').trim()).filter(Boolean);
+}
+
+/** Pokok 6: indikator pada blok "c. Dimensi dan Indikator" dijadikan frasa. */
+function indikatorTanpaSaya(bab2: string): string {
+  const lines = String(bab2 ?? '').split('\n');
+  let dalam = false;
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (/^c\.\s*Dimensi dan Indikator/i.test(t)) { dalam = true; continue; }
+    // Hanya label sub-bagian yang menutup blok — BUKAN indikator "b. Saya …".
+    if (dalam && (/^\d+\.\d/.test(t) || /^[a-d]\.\s+(?:Pengertian|Faktor|Dimensi|Definisi)\b/i.test(t))) dalam = false;
+    if (!dalam) continue;
+    const m = lines[i].match(/^(\s*[a-e]\.\s+)(Saya\s+[\s\S]+)$/);
+    if (m) lines[i] = m[1] + tanpaSaya(m[2]);
+  }
+  return lines.join('\n');
+}
+
+const SUMBER = {
+  Y: { simpulan: 'Flores (2023)', op: 'Dukhaykh, Al-Humaid, & Al-Ajlan (2026)', nama: 'Turnover Intention' },
+  Z: { simpulan: 'Marcelina & Archianti (2024)', op: 'Marcelina & Archianti (2024)', nama: 'Employee Engagement' },
+  X1: { simpulan: 'Susanti & Rizal (2022)', op: 'Susanti & Rizal (2022)', nama: 'Kompensasi Non Finansial' },
+  X2: { simpulan: 'Ike, Chuke, & Nnamchi (2024)', op: 'Ike, Chuke, & Nnamchi (2024)', nama: 'Perceived Organizational Support' },
+} as const;
+
+const ISIDEF: Record<string, string> = {
+  Y: 'turnover intention adalah konstruk multidimensi yang mencakup pemikiran untuk keluar, niat mencari pekerjaan lain, dan niat untuk benar-benar meninggalkan organisasi.',
+  Z: 'employee engagement adalah keadaan psikologis positif yang ditandai oleh vigor, dedication, dan absorption.',
+  X1: 'kompensasi non finansial adalah imbalan non-moneter berupa pengakuan, pengembangan karir, fleksibilitas kerja, dan lingkungan kerja yang mendukung.',
+  X2: 'perceived organizational support adalah persepsi karyawan bahwa organisasi menghargai kontribusi dan peduli terhadap kesejahteraan mereka.',
+};
+
+/** Pokok 7: paragraf penutup tiap variabel Bab II (simpulan + definisi operasional). */
+function tutupVariabelBab2(bab2: string, model?: any): string {
+  const dims = dimensiDariBab2(bab2, model);
+  const lines = String(bab2 ?? '').split('\n');
+  const idxC: number[] = [];
+  lines.forEach((l, i) => { if (/^c\.\s*Dimensi dan Indikator/i.test(l.trim())) idxC.push(i); });
+  for (let k = 0; k < idxC.length; k++) {
+    const kode = URUT[k];
+    const d = dims[kode];
+    const akhir = k + 1 < idxC.length ? idxC[k + 1] : lines.length;
+    let target = -1;
+    for (let i = idxC[k]; i < akhir; i++) {
+      if (/^Secara operasional\b/i.test(lines[i].trim())) target = i;
+    }
+    if (target < 0 || !d?.length) continue;
+    const daftar = d.map((x) => x.nama.replace(/\s*\([^)]*\)\s*$/, '').trim())
+      .filter(Boolean);
+    const list = daftar.length > 1
+      ? `${daftar.slice(0, -1).join(', ')}, dan ${daftar[daftar.length - 1]}`
+      : daftar[0] || '';
+    const src = SUMBER[kode];
+    lines[target] = `Berdasarkan beberapa definisi diatas maka dapat disimpulkan bahwa menurut ${src.simpulan} menjelaskan bahwa ${ISIDEF[kode]} Secara operasional, menurut ${src.op} ${src.nama} diukur melalui ${daftar.length} dimensi yaitu: ${list}.`;
+  }
+  return lines.join('\n');
+}
+
+/** Owner: sub-bab Hipotesis hanya memuat baris H1–H7 (persis seperti contoh),
+ *  TANPA kalimat pengantar, "Sintesis teoritis", maupun "Bukti empiris". */
+function buangSintesisHipotesis(bab2: string): string {
+  const lines = String(bab2 ?? '').split('\n');
+  let dalam = false;
+  let mulaiH = false;
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (/^\d+(?:\.\d+)*\s+Hipotesis\s+Penelitian/i.test(t)) { dalam = true; continue; }
+    // sub-bab berikutnya (mis. 2.5 …) atau bab baru menutup blok hipotesis
+    if (dalam && (/^\d+(?:\.\d+)*\s+[A-Z]/.test(t) || /^BAB\s+[IVX]/i.test(t))) dalam = false;
+    if (!dalam) continue;
+    if (/^H[1-7]\s*[.:]/i.test(t)) {
+      mulaiH = true;
+      // Selaraskan dengan contoh owner: tanpa anotasi simbol "(X1)"/"(Y)"/"(M)".
+      lines[i] = t
+        .replace(/\s*\((?:X1|X2|Y|Z|M)\)/g, '')
+        .replace(/[ \t]+$/, '');
+      continue;
+    }
+    if (/^(?:Sintesis\s+teoritis|Bukti\s+empiris)\b/i.test(t)) { lines[i] = ''; continue; }
+    // Buang kalimat pengantar sebelum H pertama agar isi = baris H saja.
+    if (!mulaiH && t) lines[i] = '';
+  }
+  return lines.join('\n');
+}
+
+/** Pokok 10: buang narasi setelah tabel "Hasil Penelitian yang Relevan". */
+function buangNarasiSetelahTabelPenelitian(bab2: string): string {
+  const lines = String(bab2 ?? '').split('\n');
+  let head = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].includes('|') && /Peneliti,\s*Tahun,\s*Judul/i.test(lines[i])) { head = i; break; }
+  }
+  if (head < 0) return bab2;
+  let i = head;
+  while (i < lines.length && lines[i].trim().startsWith('|')) i++;
+  // pertahankan baris "Sumber:" tepat di bawah tabel
+  let j = i;
+  while (j < lines.length && !lines[j].trim()) j++;
+  const simpanSumber = /^Sumber\s*:/i.test((lines[j] || '').trim());
+  const out = lines.slice(0, simpanSumber ? j + 1 : i);
+  let m = simpanSumber ? j + 1 : i;
+  while (m < lines.length && !/^\s*2\.3\b/.test(lines[m]) && !/^\s*#{0,6}\s*2\.3\b/.test(lines[m])) m++;
+  return [...out, '', ...lines.slice(m)].join('\n');
+}
+
+/** Pokok 5: 1.3 Pembatasan Masalah → 2 paragraf mengalir. */
+function pembatasanDuaParagraf(bab1: string): string {
+  const lines = String(bab1 ?? '').split('\n');
+  const start = lines.findIndex((l) => /^1\.3\s+Pembatasan Masalah\s*$/i.test(l.trim()));
+  if (start < 0) return bab1;
+  let end = start + 1;
+  while (end < lines.length && !/^1\.4\s+/.test(lines[end].trim())) end++;
+  const isi: string[] = [];
+  for (let i = start + 1; i < end; i++) {
+    const t = lines[i].trim();
+    if (!t) continue;
+    if (/^\d+\.\s+/.test(t)) isi.push(t.replace(/^\d+\.\s+/, '').trim());
+  }
+  if (isi.length < 2) return bab1; // sudah mengalir
+  // Paragraf 1 = cakupan variabel; paragraf 2 = subjek + periode.
+  let pisah = isi.findIndex((s) => /^subjek\b/i.test(s));
+  if (pisah <= 0) pisah = Math.max(1, isi.length - 1);
+  const p1 = isi.slice(0, pisah).join(' ').replace(/\s{2,}/g, ' ').trim();
+  const p2 = isi.slice(pisah).join(' ').replace(/\s{2,}/g, ' ').trim();
+  const hasil = [lines[start], '', p1, '', p2, ''];
+  return [...lines.slice(0, start), ...hasil, ...lines.slice(end)].join('\n');
+}
+
+// ---- Pokok 1 (owner): paragraf 6–8 baris ------------------------------------
+// Lebar teks Tridinanti ±14,5 cm (A4, margin kiri 3,5 / kanan 3,0 cm), TNR 12,
+// spasi 1,5 → ±71 karakter/baris. Jumlah baris = ceil(karakter / 71), sehingga
+// 6 baris mulai > 5×71 = 355 karakter dan 8 baris maksimal 8×71 = 568 karakter.
+const MAX_BARIS = 568;
+const MIN_BARIS = 356;
+
+function isNarasi(l: string): boolean {
+  const t = l.trim();
+  if (!t) return false;
+  if (t.startsWith('|')) return false;
+  if (/^(Judul\s+(?:Tabel|Gambar)\s*:|Sumber\s*:|Catatan\s*:|BAB\b|LAMPIRAN\b|DAFTAR\b)/i.test(t)) return false;
+  if (/^H[1-7]\s*[.:]/i.test(t)) return false;          // baris hipotesis, jangan digabung
+  if (/^\d+(?:\.\d+)*\.?\s/.test(t)) return false;   // judul bernomor / daftar angka
+  if (/^[a-e]\.\s/i.test(t)) return false;           // daftar huruf
+  if (/^#{1,6}\s/.test(t)) return false;
+  if (/[=Σ√λ²]/.test(t) && !/[.!?]\s*$/.test(t)) return false;
+  // label/pendek tanpa tanda baca akhir bukan paragraf narasi
+  if (t.length < 60 && !/[.!?]["'’”)]?$/.test(t)) return false;
+  return true;
+}
+
+function isBlokNarasi(p: string): boolean {
+  const baris = p.split('\n').filter((x) => x.trim());
+  return baris.length === 1 && isNarasi(baris[0]);
+}
+
+// Perkiraan panjang setelah simbol variabel (X1/X2/Y/Z/M) diganti nama variabel
+// di generator (Bab I/II). Dipakai agar pemecahan paragraf akurat.
+function panjangEfektif(t: string): number {
+  const n = (re: RegExp) => (String(t).match(re) || []).length;
+  return String(t).length
+    + n(/\bX1\b/g) * 22 + n(/\bX2\b/g) * 29
+    + n(/\bY\b/g) * 16 + n(/\bZ\b/g) * 18 + n(/\bM\b/g) * 18;
+}
+
+function potongKlausa(s: string): string[] {
+  const out: string[] = [];
+  const bagian = s.split(/(?<=[;:])\s+/);
+  for (const b of bagian) {
+    if (panjangEfektif(b) <= MAX_BARIS) { out.push(b); continue; }
+    const koma = b.split(/(?<=,)\s+/);
+    let cur = '';
+    for (const k of koma) {
+      if (panjangEfektif(k) > MAX_BARIS) {
+        if (cur) { out.push(cur); cur = ''; }
+        let w = '';
+        for (const tok of k.split(' ')) {
+          if (w && panjangEfektif(w + ' ' + tok) > MAX_BARIS) { out.push(w); w = tok; }
+          else w = w ? `${w} ${tok}` : tok;
+        }
+        if (w) out.push(w);
+        continue;
+      }
+      if (cur && panjangEfektif(cur + ' ' + k) > MAX_BARIS) { out.push(cur); cur = k; }
+      else cur = cur ? `${cur} ${k}` : k;
+    }
+    if (cur) out.push(cur);
+  }
+  return out;
+}
+
+function pecahPanjang(p: string): string[] {
+  const sents = pecahKalimat(p);
+  const out: string[] = [];
+  let cur = '';
+  for (const s of sents) {
+    // Kalimat tunggal terlalu panjang (tanpa titik internal) → potong per klausa/kata.
+    if (panjangEfektif(s) > MAX_BARIS) {
+      if (cur.trim()) { out.push(cur.trim()); cur = ''; }
+      for (const c of potongKlausa(s)) out.push(c);
+      continue;
+    }
+    if (cur && panjangEfektif(cur + ' ' + s) > MAX_BARIS) { out.push(cur.trim()); cur = s; }
+    else cur = cur ? `${cur} ${s}` : s;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out.length ? out : [p];
+}
+
+/** Susun ulang deretan paragraf narasi yang berurutan agar tiap paragraf
+ *  ±6–8 baris. Paragraf dapat digabung/dipecah pada batas kalimat sehingga
+ *  tidak ada paragraf yang terlalu pendek maupun terlalu panjang. */
+function susunUlangNarasi(run: string[]): string[] {
+  if (run.length <= 1) return run;
+  // Kumpulkan unit kalimat (urutan dipertahankan); pecah kalimat yang tunggal
+  // terlalu panjang agar tidak ada paragraf melebihi batas atas.
+  const units: string[] = [];
+  for (const p of run) {
+    for (const s of pecahKalimat(p)) {
+      if (panjangEfektif(s) > MAX_BARIS) units.push(...potongKlausa(s));
+      else units.push(s);
+    }
+  }
+  if (units.length <= 1) return run;
+  const total = units.reduce((a, s) => a + panjangEfektif(s) + 1, 0);
+  const IDEAL = Math.round((MIN_BARIS + MAX_BARIS) / 2);
+  const target = Math.max(MIN_BARIS, total / Math.max(1, Math.round(total / IDEAL)));
+  const out: string[] = [];
+  let cur = '';
+  for (const s of units) {
+    if (!cur) { cur = s; continue; }
+    if (panjangEfektif(cur) >= target || panjangEfektif(`${cur} ${s}`) > MAX_BARIS) {
+      out.push(cur); cur = s;
+    } else {
+      cur = `${cur} ${s}`;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/** Atur ulang paragraf narasi agar tiap paragraf ±6–8 baris. */
+export function rapikanParagraf(t: string): string {
+  const parts = String(t ?? '').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  // Tahap 1: pecah paragraf yang kepanjangan (narasi satu baris maupun baris
+  // narasi di dalam blok multi-baris).
+  const blocks: string[] = [];
+  for (const p of parts) {
+    const baris = p.split('\n');
+    if (baris.length === 1) {
+      if (isNarasi(baris[0]) && panjangEfektif(p) > MAX_BARIS) blocks.push(...pecahPanjang(p));
+      else blocks.push(p);
+      continue;
+    }
+    const baru: string[] = [];
+    for (const b of baris) {
+      const bt = b.trim();
+      if (bt && isNarasi(bt) && panjangEfektif(bt) > MAX_BARIS) baru.push(...pecahPanjang(bt));
+      else baru.push(b);
+    }
+    blocks.push(baru.join('\n'));
+  }
+  // Tahap 2: susun ulang tiap "run" paragraf narasi berurutan. Judul, tabel,
+  // gambar, dan blok multi-baris menjadi pemisah run sehingga tidak dilintasi.
+  const out: string[] = [];
+  let i = 0;
+  while (i < blocks.length) {
+    if (!isBlokNarasi(blocks[i])) { out.push(blocks[i]); i++; continue; }
+    let j = i;
+    while (j < blocks.length && isBlokNarasi(blocks[j])) j++;
+    out.push(...susunUlangNarasi(blocks.slice(i, j)));
+    i = j;
+  }
+  return out.join('\n\n');
+}
+
+/** Ganti header kisi-kisi "No. Butir Pernyataan" → "Item Pernyataan". */
+export function gantiHeaderKisiKisi(t: string): string {
+  return String(t ?? '')
+    .replace(/No\.?\s*Butir\s+Pernyataan/gi, 'Item Pernyataan')
+    .replace(/Butir\s+Pernyataan/gi, 'Item Pernyataan');
+}
+
+/**
+ * Revisi owner: tambahkan hierarki penomoran pada Bab III C (3.3), D (3.4),
+ * dan E (3.5) yang semula hanya label tebal tanpa nomor.
+ *   3.3.x Variabel … ; 3.3.x.1 Definisi Konseptual ; 3.3.x.2 Definisi Operasional
+ *   3.4.1 Sumber Data ; 3.4.2 Teknik Pengumpulan Data ; 3.4.3 Skala Pengukuran
+ *   3.5.1 Evaluasi Measurement Model … (+ 3.5.1.1 … 3.5.1.3)
+ *   3.5.2 Evaluasi Structural Model … (+ 3.5.2.1 … 3.5.2.5)
+ */
+export function nomoriBab3(t: string): string {
+  const lines = String(t ?? '').split('\n');
+  let seksi = '';
+  let nVar = 0;
+  const ganti = (l: string, nomor: string) => {
+    const m = l.match(/^(\s*)(.*)$/);
+    return `${m ? m[1] : ''}${nomor} ${m ? m[2] : l}`;
+  };
+  const out = lines.map((l) => {
+    const s = l.trim();
+    if (/^3\.3\s/.test(s)) { seksi = '3.3'; nVar = 0; return l; }
+    if (/^3\.4\s/.test(s)) { seksi = '3.4'; return l; }
+    if (/^3\.5\s/.test(s)) { seksi = '3.5'; return l; }
+    if (/^3\.6\s/.test(s)) { seksi = '3.6'; return l; }
+    if (/^\d+\.\d/.test(s)) return l; // sudah bernomor — jangan gandakan
+    if (seksi === '3.3') {
+      if (/^Variabel\s+.+\((?:X1|X2|Y|Z)\)\s*$/.test(s)) { nVar++; return ganti(l, `3.3.${nVar}`); }
+      if (/^Definisi Konseptual\s*$/.test(s) && nVar) return ganti(l, `3.3.${nVar}.1`);
+      if (/^Definisi Operasional\s*$/.test(s) && nVar) return ganti(l, `3.3.${nVar}.2`);
+      // Heading "c) Kisi-Kisi Instrumen" tepat sebelum tabel kisi-kisi variabel.
+      // Judul Tabel tetap di baris berikutnya (jadi caption tabel), bukan heading.
+      if (/^Judul\s+Tabel\s*:\s*Kisi-Kisi\s+Instrumen/i.test(s) && nVar) {
+        return `3.3.${nVar}.3 Kisi-Kisi Instrumen\n${l}`;
+      }
+    }
+    if (seksi === '3.4') {
+      if (/^Sumber Data\s*$/.test(s)) return ganti(l, '3.4.1');
+      if (/^Teknik Pengumpulan Data\s*$/.test(s)) return ganti(l, '3.4.2');
+      if (/^Skala Pengukuran\s*$/.test(s)) return ganti(l, '3.4.3');
+    }
+    if (seksi === '3.5') {
+      if (/^Evaluasi Measurement Model\b/.test(s)) return ganti(l, '3.5.1');
+      if (/^Evaluasi Structural Model\b/.test(s)) return ganti(l, '3.5.2');
+      if (/^Convergent Validity\s*$/.test(s)) return ganti(l, '3.5.1.1');
+      if (/^Discriminant Validity\s*$/.test(s)) return ganti(l, '3.5.1.2');
+      if (/^Construct Reliability\s*$/.test(s)) return ganti(l, '3.5.1.3');
+      if (/^Koefisien Determinasi\b/.test(s)) return ganti(l, '3.5.2.1');
+      if (/^Effect Size\b/.test(s)) return ganti(l, '3.5.2.2');
+      if (/^Predictive Relevance\b/.test(s)) return ganti(l, '3.5.2.3');
+      if (/^Uji Koefisien Jalur\b/.test(s)) return ganti(l, '3.5.2.4');
+      if (/^Pengujian Mediasi\b/.test(s)) return ganti(l, '3.5.2.5');
+    }
+    return l;
+  });
+  return out.join('\n');
+}
+
+/** Tabel 2.1: judul & sumber final (permintaan owner, revisi terbaru). */
+function rapikanTabelPenelitianBab2(t: string): string {
+  let s = String(t ?? '');
+  // Hapus keterangan "(21 Jurnal Acuan 2022–2026)" dari judul Tabel 2.1.
+  s = s.replace(
+    /^(\s*Judul\s+Tabel\s*:\s*)Hasil\s+Penelitian\s+yang\s+Relevan\s*\(\s*[^)\n]*Jurnal\s+Acuan[^)\n]*\)\s*$/gim,
+    '$1Hasil Penelitian yang Relevan',
+  );
+  // Sumber seragam: "Sumber: Data diolah Peneliti (2026)."
+  s = s.replace(
+    /^(\s*Sumber\s*:\s*)Data\s+diolah\s+dari\s+daftar(?:\s+21)?\s+jurnal\s+acuan[^\n]*$/gim,
+    '$1Data diolah Peneliti (2026).',
+  );
+  return s;
+}
+
+/**
+ * Bab III — permintaan owner (revisi terbaru):
+ *  • Tabel 3.1: judul disederhanakan menjadi "Jadwal Penelitian".
+ *  • Sumber Tabel 3.1 → "Sumber: Data diolah Peneliti (2026).".
+ *  • Semua sumber tabel Kisi-Kisi Instrumen Variabel dinormalkan ke APA 7
+ *    tanpa akhiran ", Diadaptasi …" → mis. "Sumber: Dukhaykh et al. (2026)".
+ *    (Tabel Skala Likert Sugiyono TIDAK diubah.)
+ */
+function rapikanSumberBab3(t: string): string {
+  const lines = String(t ?? '').split('\n');
+  let kisi = false;
+  for (let i = 0; i < lines.length; i++) {
+    const s = lines[i].trim();
+    if (!s) continue;
+    if (/^Judul\s+Tabel\s*:\s*Jadwal\s+Pelaksanaan\s+Penelitian\b/i.test(s)) {
+      lines[i] = lines[i].replace(/^(\s*)Judul\s+Tabel\s*:.*$/i, '$1Judul Tabel: Jadwal Penelitian');
+      kisi = false;
+      continue;
+    }
+    if (/^Judul\s+Tabel\s*:\s*Kisi-?Kisi\s+Instrumen\s+Variabel/i.test(s)) { kisi = true; continue; }
+    if (/^Judul\s+Tabel\s*:/i.test(s)) { kisi = false; continue; }
+    if (/^Sumber\s*:/i.test(s)) {
+      // Sumber Tabel 3.1 (jadwal penelitian)
+      if (/^Sumber\s*:\s*Data\s+Primer\b/i.test(s)) {
+        lines[i] = lines[i].replace(/^(\s*)Sumber\s*:.*$/i, '$1Sumber: Data diolah Peneliti (2026).');
+        kisi = false;
+        continue;
+      }
+      // Sumber tabel Kisi-Kisi → APA 7 (et al. untuk 3+ penulis), tanpa ", Diadaptasi"
+      if (kisi) {
+        const m = s.match(/^Sumber\s*:\s*(.+?)\s*\((\d{4})\)/i);
+        if (m) {
+          const nama = m[1].split(/[,&]+/).map((x) => x.trim()).filter(Boolean);
+          const label = nama.length >= 3 ? `${nama[0]} et al.` : nama.join(' & ');
+          if (label) {
+            lines[i] = lines[i].replace(/^(\s*)Sumber\s*:.*$/i, `$1Sumber: ${label} (${m[2]})`);
+          }
+        }
+        kisi = false;
+        continue;
+      }
+    }
+  }
+  return lines.join('\n');
+}
+
+/** Terapkan seluruh revisi untuk satu bab. */
+export function terapkanRevisiNaskah(bab: string, p: any, t: string): string {
+  let s = String(t ?? '');
+  if (!s.trim()) return s;
+  s = buangGlitchArab(s);
+  s = sapuFrasaTerlarang(s);
+  if (bab === 'bab2') {
+    s = rapikanTabelPenelitianBab2(s);
+    s = pengertianBersih(s);
+    s = tutupVariabelBab2(s, p?.content?.referensiPool?.model);
+    s = indikatorTanpaSaya(s);
+    s = buangNarasiSetelahTabelPenelitian(s);
+    s = buangSintesisHipotesis(s);
+  }
+  if (bab === 'bab3' || bab === 'lampiran') s = gantiHeaderKisiKisi(s);
+  // Hierarki penomoran Bab III (C/D/E) sebelum sitasi & paragraf disusun ulang.
+  if (bab === 'bab3') s = nomoriBab3(s);
+  if (bab === 'bab3') s = rapikanSumberBab3(s);
+  // Bodynote APA 7 (& / et al.) dijalankan SETELAH transformasi konten agar
+  // sitasi kanonik yang baru disisipkan ikut ternormalkan.
+  s = bodynoteInggris(s, himpunanNamaKeluarga(p));
+  s = rapikanParagraf(s);
+  // Pokok 5 (1.3 → 2 paragraf) dijalankan TERAKHIR supaya kedua paragraf tidak
+  // ikut dipecah oleh rapikanParagraf.
+  if (bab === 'bab1') s = pembatasanDuaParagraf(s);
+  return s;
+}
