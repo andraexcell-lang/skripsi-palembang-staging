@@ -3323,11 +3323,21 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
       let t = String(s);
       // lindungi huruf Z pada istilah non-simbol ("Generasi Z", "Gen-Z")
       t = t.replace(/Generasi\s+Z\b/g, 'Generasi\u0001').replace(/Gen-Z/g, 'Gen\u0002');
-      // buang notasi dalam kurung: (X1) (X2) (Y) (Z) (M)
-      t = t.replace(/\s*\((?:X\d{1,2}|Y|Z|M)\)/g, '');
-      // "X1 = Kompensasi Non Finansial" → cukup namanya (hindari "Nama = Nama")
-      // pada daftar cakupan variabel 1.3 dan sejenisnya.
-      t = t.replace(/\b(?:X\d{1,2}|Y|Z|M)\s*=\s*(?=[A-Z])/g, '');
+      // Himpunan simbol yang DIPAKAI proyek ini (kode model + M). Hanya simbol
+      // inilah yang dianggap notasi variabel; notasi asing dari kutipan jurnal
+      // (mis. "(X3)" pada penelitian lain) TIDAK ikut dibuang.
+      const kodeSimbol = [...new Set([...Object.keys(namaSimbol), 'M'])]
+        .filter(Boolean)
+        .map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+        .sort((a, b) => b.length - a.length)
+        .join('|');
+      if (kodeSimbol) {
+        // buang notasi dalam kurung: (X1) (X2) (Y) (Z) (M)
+        t = t.replace(new RegExp(`\\s*\\((?:${kodeSimbol})\\)`, 'g'), '');
+        // "X1 = Kompensasi Non Finansial" → cukup namanya (hindari "Nama = Nama")
+        // pada daftar cakupan variabel 1.3 dan sejenisnya.
+        t = t.replace(new RegExp(`\\b(?:${kodeSimbol})\\s*=\\s*(?=[A-Z])`, 'g'), '');
+      }
       // ganti simbol lepas dengan nama variabel. Simbol di akhir kalimat
       // ("... terhadap Y.") juga wajib diganti, jadi TANPA pengecualian titik.
       // Urut kode terpanjang dulu agar X10 tidak dipotong jadi X1 + "0".
@@ -4378,12 +4388,16 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
           i++; continue;
         }
 
-        // Rumus pendek → ditengahkan spasi 2 (semua tulisan spasi 2 kecuali elemen tabel/gambar)
+        // Rumus pendek → ditengahkan spasi 2 (semua tulisan spasi 2 kecuali elemen tabel/gambar).
+        // Memakai segmentItalic (bukan runsTeks) agar istilah Inggris dimiringkan
+        // TANPA menafsirkan "_…_" sebagai markdown — rumus statistik seperti
+        // "R²_included" harus mempertahankan garis bawahnya.
         if (line.length < 70 && /^[A-Za-z][A-Za-z0-9²³]{0,3}\s*=\s*\S/.test(line)) {
           C.push(new Paragraph({
             alignment: AlignmentType.CENTER,
             spacing: { line: 480 },
-            children: runsTeks(line), // istilah Inggris (mis. "error") tetap dimiringkan
+            children: segmentItalic(line.replace(/\*\*/g, '')).map((seg: any) =>
+              new TextRun({ text: seg.s, font: TNR, size: 24, italics: seg.it ? true : undefined })),
           }));
           i++; prevList = false; continue;
         }
