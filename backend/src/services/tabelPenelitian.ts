@@ -12,6 +12,7 @@
  */
 
 import type { JurnalRef, PoolReferensi } from './referensiJurnal';
+import { titleCaseNama } from './variabelProyek';
 
 const normTeks = (s: unknown): string =>
   String(s ?? '')
@@ -105,7 +106,7 @@ function kalimatHasil(ab: string): string {
   return (s || t).slice(0, 360);
 }
 
-function barisDariJurnal(j: JurnalRef): string[] {
+function barisDariJurnal(j: JurnalRef, pool?: PoolReferensi): string[] {
   const { indep, dep } = variabelDariJudul(j.title);
   const ab = String(j.abstract || '');
   const hip = (j.hipotesis || []).join(', ') || '-';
@@ -113,9 +114,26 @@ function barisDariJurnal(j: JurnalRef): string[] {
     '',
     selPeneliti(j),
     `Variabel dependen: ${dep}; Variabel independen: ${indep.join(', ') || '(lihat artikel)'}; Metode: ${metodeDari(ab)}. ${kalimatMetode(ab)}`.trim(),
-    `Model dan variabel independen berbeda dari penelitian ini; menguji ${indep.join(', ') || 'variabel lain'} tanpa merancang model mediasi paralel Kompensasi Non Finansial (X1) dan POS (X2) → Employee Engagement → Turnover Intention secara terpadu (kode hipotesis ${hip}).`,
+    kalimatModelBerbeda(pool, indep, hip),
     kalimatHasil(ab),
   ];
+}
+
+/** Kalimat kolom "Perbedaan" — model penelitian ini diambil dari pool (generik). */
+function kalimatModelBerbeda(pool: PoolReferensi | undefined, indep: string[], hip: string): string {
+  const m = pool?.model;
+  const uji = indep.join(', ') || 'variabel lain';
+  if (m && m.y) {
+    const xNames = (m.x || []).map((v) => titleCaseNama(v.nama)).filter(Boolean);
+    const yNama = titleCaseNama(m.y);
+    const zNama = m.m ? titleCaseNama(m.m) : '';
+    const model = zNama
+      ? `${xNames.join(' dan ')} → ${zNama} → ${yNama}`
+      : `${xNames.join(' dan ')} → ${yNama}`;
+    const jenis = zNama ? 'model mediasi' : 'model penelitian';
+    return `Model dan variabel independen berbeda dari penelitian ini; menguji ${uji} tanpa merancang ${jenis} ${model} secara terpadu (kode hipotesis ${hip}).`;
+  }
+  return `Model dan variabel independen berbeda dari penelitian ini; menguji ${uji} tanpa merancang model penelitian yang sama secara terpadu (kode hipotesis ${hip}).`;
 }
 
 export function sinkronTabelPenelitian(bab2: string, pool: PoolReferensi | undefined): string {
@@ -174,7 +192,7 @@ export function sinkronTabelPenelitian(bab2: string, pool: PoolReferensi | undef
   // Jurnal pool yang belum terwakili → tambahkan baris dari metadata + abstrak.
   for (let k = 0; k < jurnal.length; k++) {
     if (terpakai.has(k)) continue;
-    rowsOut.push(barisDariJurnal(jurnal[k]));
+    rowsOut.push(barisDariJurnal(jurnal[k], pool));
   }
 
   if (!rowsOut.length) return bab2;

@@ -8,15 +8,23 @@
  *  4. sapu frasa terlarang (SapuFrasaTerlarang).
  *  5. 1.3 Pembatasan Masalah → 2 paragraf mengalir.
  *  6. indikator Bab II tanpa "Saya" (tanpaSaya).
- *  7. paragraf penutup tiap variabel Bab II (tutupVariabelBab2).
  *  8. buang kalimat non-definisi (moderasi) & glitch Arab.
  * 10. buang narasi setelah tabel "Hasil Penelitian yang Relevan".
  *  3. bodynote APA 7 versi Inggris (& / et al.).
+ *
+ * Nama variabel TIDAK di-hardcode di modul ini — panjang efektif simbol
+ * (X1/X2/Y/Z) ditaksir dari peta nama proyek via `setNamaVariabelProyek()`.
  */
 
-import { dimensiDariBab2 } from './sinkronDimensi';
+import { petaVariabelProyek } from './variabelProyek';
 
-const URUT: ('Y' | 'Z' | 'X1' | 'X2')[] = ['Y', 'Z', 'X1', 'X2'];
+/** Peta kode simbol → nama tampil (dipakai `panjangEfektif`). */
+let NAMA_VAR: Record<string, string> = {};
+
+/** Setel peta nama variabel proyek (dipanggil `terapkanRevisiNaskah`). */
+export function setNamaVariabelProyek(map: Record<string, string>): void {
+  NAMA_VAR = map && typeof map === 'object' ? map : {};
+}
 
 /** Hilangkan imbuhan "Saya " di awal indikator → jadikan frasa (pokok 6). */
 export function tanpaSaya(teks: string): string {
@@ -235,46 +243,6 @@ function indikatorTanpaSaya(bab2: string): string {
   return lines.join('\n');
 }
 
-const SUMBER = {
-  Y: { simpulan: 'Flores (2023)', op: 'Dukhaykh, Al-Humaid, & Al-Ajlan (2026)', nama: 'Turnover Intention' },
-  Z: { simpulan: 'Marcelina & Archianti (2024)', op: 'Marcelina & Archianti (2024)', nama: 'Employee Engagement' },
-  X1: { simpulan: 'Susanti & Rizal (2022)', op: 'Susanti & Rizal (2022)', nama: 'Kompensasi Non Finansial' },
-  X2: { simpulan: 'Ike, Chuke, & Nnamchi (2024)', op: 'Ike, Chuke, & Nnamchi (2024)', nama: 'Perceived Organizational Support' },
-} as const;
-
-const ISIDEF: Record<string, string> = {
-  Y: 'turnover intention adalah konstruk multidimensi yang mencakup pemikiran untuk keluar, niat mencari pekerjaan lain, dan niat untuk benar-benar meninggalkan organisasi.',
-  Z: 'employee engagement adalah keadaan psikologis positif yang ditandai oleh vigor, dedication, dan absorption.',
-  X1: 'kompensasi non finansial adalah imbalan non-moneter berupa pengakuan, pengembangan karir, fleksibilitas kerja, dan lingkungan kerja yang mendukung.',
-  X2: 'perceived organizational support adalah persepsi karyawan bahwa organisasi menghargai kontribusi dan peduli terhadap kesejahteraan mereka.',
-};
-
-/** Pokok 7: paragraf penutup tiap variabel Bab II (simpulan + definisi operasional). */
-function tutupVariabelBab2(bab2: string, model?: any): string {
-  const dims = dimensiDariBab2(bab2, model);
-  const lines = String(bab2 ?? '').split('\n');
-  const idxC: number[] = [];
-  lines.forEach((l, i) => { if (/^c\.\s*Dimensi dan Indikator/i.test(l.trim())) idxC.push(i); });
-  for (let k = 0; k < idxC.length; k++) {
-    const kode = URUT[k];
-    const d = dims[kode];
-    const akhir = k + 1 < idxC.length ? idxC[k + 1] : lines.length;
-    let target = -1;
-    for (let i = idxC[k]; i < akhir; i++) {
-      if (/^Secara operasional\b/i.test(lines[i].trim())) target = i;
-    }
-    if (target < 0 || !d?.length) continue;
-    const daftar = d.map((x) => x.nama.replace(/\s*\([^)]*\)\s*$/, '').trim())
-      .filter(Boolean);
-    const list = daftar.length > 1
-      ? `${daftar.slice(0, -1).join(', ')}, dan ${daftar[daftar.length - 1]}`
-      : daftar[0] || '';
-    const src = SUMBER[kode];
-    lines[target] = `Berdasarkan beberapa definisi diatas maka dapat disimpulkan bahwa menurut ${src.simpulan} menjelaskan bahwa ${ISIDEF[kode]} Secara operasional, menurut ${src.op} ${src.nama} diukur melalui ${daftar.length} dimensi yaitu: ${list}.`;
-  }
-  return lines.join('\n');
-}
-
 /** Owner: sub-bab Hipotesis hanya memuat baris H1–H7 (persis seperti contoh),
  *  TANPA kalimat pengantar, "Sintesis teoritis", maupun "Bukti empiris". */
 function buangSintesisHipotesis(bab2: string): string {
@@ -373,12 +341,27 @@ function isBlokNarasi(p: string): boolean {
 }
 
 // Perkiraan panjang setelah simbol variabel (X1/X2/Y/Z/M) diganti nama variabel
-// di generator (Bab I/II). Dipakai agar pemecahan paragraf akurat.
+// di generator (Bab I/II). Dipakai agar pemecahan paragraf akurat. Bila peta nama
+// proyek tersedia, panjang dihitung dari selisih (nama − simbol); bila tidak,
+// memakai taksiran bawaan (panjang nama umum pada model mediasi).
+const PANJANG_BAWAAN: Record<string, number> = { X1: 22, X2: 29, Y: 16, Z: 18, M: 18 };
 function panjangEfektif(t: string): number {
-  const n = (re: RegExp) => (String(t).match(re) || []).length;
-  return String(t).length
-    + n(/\bX1\b/g) * 22 + n(/\bX2\b/g) * 29
-    + n(/\bY\b/g) * 16 + n(/\bZ\b/g) * 18 + n(/\bM\b/g) * 18;
+  const s = String(t);
+  let total = s.length;
+  const tukar: Record<string, number> = {};
+  for (const kode of Object.keys(NAMA_VAR)) {
+    const nama = NAMA_VAR[kode];
+    if (nama) tukar[kode] = Math.max(0, nama.length - kode.length);
+  }
+  for (const kode of Object.keys(NAMA_VAR).length ? Object.keys(NAMA_VAR) : Object.keys(PANJANG_BAWAAN)) {
+    const n = (s.match(new RegExp(`\\b${kode}\\b`, 'g')) || []).length;
+    if (!n) continue;
+    const d = Object.prototype.hasOwnProperty.call(tukar, kode)
+      ? tukar[kode]
+      : PANJANG_BAWAAN[kode] || 0;
+    total += n * d;
+  }
+  return total;
 }
 
 function potongKlausa(s: string): string[] {
@@ -554,20 +537,32 @@ export function nomoriBab3(t: string): string {
   return out.join('\n');
 }
 
-/** Tabel 2.1: judul & sumber final (permintaan owner, revisi terbaru). */
+/** Tabel 2.1: judul & sumber final (permintaan owner, revisi terbaru).
+ *
+ * Judul apa pun yang diawali "Hasil Penelitian yang Relevan" (termasuk imbuhan
+ * "… (21 Jurnal Unik Tahun 2022–2026)") dinormalkan menjadi persis
+ * "Hasil Penelitian yang Relevan"; sumber tepat di bawah tabel dinormalkan
+ * menjadi "Data diolah Peneliti (2026).". */
 function rapikanTabelPenelitianBab2(t: string): string {
-  let s = String(t ?? '');
-  // Hapus keterangan "(21 Jurnal Acuan 2022–2026)" dari judul Tabel 2.1.
-  s = s.replace(
-    /^(\s*Judul\s+Tabel\s*:\s*)Hasil\s+Penelitian\s+yang\s+Relevan\s*\(\s*[^)\n]*Jurnal\s+Acuan[^)\n]*\)\s*$/gim,
-    '$1Hasil Penelitian yang Relevan',
-  );
-  // Sumber seragam: "Sumber: Data diolah Peneliti (2026)."
-  s = s.replace(
-    /^(\s*Sumber\s*:\s*)Data\s+diolah\s+dari\s+daftar(?:\s+21)?\s+jurnal\s+acuan[^\n]*$/gim,
-    '$1Data diolah Peneliti (2026).',
-  );
-  return s;
+  const lines = String(t ?? '').split('\n');
+  let cariSumber = false;
+  for (let i = 0; i < lines.length; i++) {
+    const s = lines[i].trim();
+    if (/^Judul\s+Tabel\s*:/i.test(s)) {
+      if (/^Judul\s+Tabel\s*:\s*Hasil\s+Penelitian\s+yang\s+Relevan\b/i.test(s)) {
+        lines[i] = lines[i].replace(/^(\s*)Judul\s+Tabel\s*:.*$/i, '$1Judul Tabel: Hasil Penelitian yang Relevan');
+        cariSumber = true;
+      } else {
+        cariSumber = false;
+      }
+      continue;
+    }
+    if (/^Sumber\s*:/i.test(s) && cariSumber) {
+      lines[i] = lines[i].replace(/^(\s*)Sumber\s*:.*$/i, '$1Sumber: Data diolah Peneliti (2026).');
+      cariSumber = false;
+    }
+  }
+  return lines.join('\n');
 }
 
 /**
@@ -581,21 +576,24 @@ function rapikanTabelPenelitianBab2(t: string): string {
 function rapikanSumberBab3(t: string): string {
   const lines = String(t ?? '').split('\n');
   let kisi = false;
+  let jadwal = false;
   for (let i = 0; i < lines.length; i++) {
     const s = lines[i].trim();
     if (!s) continue;
-    if (/^Judul\s+Tabel\s*:\s*Jadwal\s+Pelaksanaan\s+Penelitian\b/i.test(s)) {
+    if (/^Judul\s+Tabel\s*:\s*Jadwal\s+(?:Pelaksanaan\s+)?Penelitian\b/i.test(s)) {
       lines[i] = lines[i].replace(/^(\s*)Judul\s+Tabel\s*:.*$/i, '$1Judul Tabel: Jadwal Penelitian');
       kisi = false;
+      jadwal = true;
       continue;
     }
-    if (/^Judul\s+Tabel\s*:\s*Kisi-?Kisi\s+Instrumen\s+Variabel/i.test(s)) { kisi = true; continue; }
-    if (/^Judul\s+Tabel\s*:/i.test(s)) { kisi = false; continue; }
+    if (/^Judul\s+Tabel\s*:\s*Kisi-?Kisi\s+Instrumen\s+Variabel/i.test(s)) { kisi = true; jadwal = false; continue; }
+    if (/^Judul\s+Tabel\s*:/i.test(s)) { kisi = false; jadwal = false; continue; }
     if (/^Sumber\s*:/i.test(s)) {
-      // Sumber Tabel 3.1 (jadwal penelitian)
-      if (/^Sumber\s*:\s*Data\s+Primer\b/i.test(s)) {
+      // Sumber Tabel 3.1 (jadwal penelitian): apa pun aslinya → seragam.
+      if (jadwal || /^Sumber\s*:\s*Data\s+Primer\b/i.test(s)) {
         lines[i] = lines[i].replace(/^(\s*)Sumber\s*:.*$/i, '$1Sumber: Data diolah Peneliti (2026).');
         kisi = false;
+        jadwal = false;
         continue;
       }
       // Sumber tabel Kisi-Kisi → APA 7 (et al. untuk 3+ penulis), tanpa ", Diadaptasi"
@@ -620,12 +618,13 @@ function rapikanSumberBab3(t: string): string {
 export function terapkanRevisiNaskah(bab: string, p: any, t: string): string {
   let s = String(t ?? '');
   if (!s.trim()) return s;
+  // Peta nama variabel proyek untuk taksiran panjang paragraf (generik).
+  setNamaVariabelProyek(petaVariabelProyek(p).nama);
   s = buangGlitchArab(s);
   s = sapuFrasaTerlarang(s);
   if (bab === 'bab2') {
     s = rapikanTabelPenelitianBab2(s);
     s = pengertianBersih(s);
-    s = tutupVariabelBab2(s, p?.content?.referensiPool?.model);
     s = indikatorTanpaSaya(s);
     s = buangNarasiSetelahTabelPenelitian(s);
     s = buangSintesisHipotesis(s);

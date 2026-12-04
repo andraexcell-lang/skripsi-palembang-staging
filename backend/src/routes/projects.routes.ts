@@ -11,6 +11,7 @@ import { siapkanPoolReferensi, blokReferensiPrompt, entriPustakaPool, ringkasPoo
 import { dimensiDariBab2, sinkronDimensiKonten, sinkronKisiKisiBab3, pernyataanKuesioner } from '../services/sinkronDimensi';
 import { sinkronTabelPenelitian } from '../services/tabelPenelitian';
 import { terapkanRevisiNaskah, initialsApa } from '../services/revisiNaskah';
+import { petaVariabelProyek, titleCaseNama, awalanKode, type PetaVariabel } from '../services/variabelProyek';
 import { segmentItalic } from '../services/istilahInggris';
 import { analisisSPSS, parseTabelPenuh } from '../services/olahdata.service';
 import { analisisSmartPLS } from '../services/smartpls.service';
@@ -1095,7 +1096,7 @@ export const rapikanLampiranTridinanti = (bab: string, p: any, t: string): strin
   if (m && m.index !== undefined) s = s.slice(0, m.index);
   s = s.replace(/^[ \t>*#]*TAMAT\s+LAMPIRAN\b.*$/gim, '');
   s = s.replace(/\bM\.(\d{1,2})\b/g, 'Z.$1')
-    .replace(/Employee Engagement\s*\(M\)/gi, 'Employee Engagement (Z)')
+    .replace(/\(M\)/g, '(Z)')
     .replace(/VARIABEL\s+M\s*:/gi, 'VARIABEL Z:')
     .replace(/\buntuk M\b/g, 'untuk Z');
   return s.trim();
@@ -1229,6 +1230,20 @@ export function babPrompt(bab: string, p: any, refs: { doi: string; title: strin
     definisi_konseptual_operasional: 'tabel definisi konseptual & operasional tiap istilah kunci',
   };
   const isTridinanti = p?.jenis === 'tesis_tridinanti';
+  // Peta nama variabel proyek (generik) untuk prompt Tridinanti.
+  const petaV = petaVariabelProyek(p);
+  const nmY = petaV.nama.Y || 'Variabel Terikat';
+  const nmZ = petaV.z || '';
+  const daftarVar33 = [
+    `Variabel ${nmY} (Y)`,
+    ...(nmZ ? [`Variabel ${nmZ} (Z)`] : []),
+    ...petaV.x.map((v) => `Variabel ${v.nama} (${v.kode})`),
+  ].map((s, i) => `(${i + 1}) ${s}`).join(', ');
+  const daftarVarLamp = [
+    `${nmY} (Y)`,
+    ...(nmZ ? [`${nmZ} (Z)`] : []),
+    ...petaV.x.map((v) => `${v.nama} (${v.kode})`),
+  ].join(', ');
   const s1 = v.bab1 ? v.bab1.subs : [];
   const struktur1Dasar = `Susun BAB I dengan TEPAT ${s1.length} sub-bagian berurutan: ${s1.map((s, i) => {
     const n = `1.${i + 1} ${s.label}`;
@@ -1304,7 +1319,7 @@ export function babPrompt(bab: string, p: any, refs: { doi: string; title: strin
   const struktur3Tridinanti = `Susun BAB III METODE PENELITIAN untuk TESIS MAGISTER MANAJEMEN UNIVERSITAS TRIDINANTI dengan TEPAT 6 sub-bagian berurutan:\n` +
     `3.1 Tempat dan Waktu Penelitian: Lokasi objek riset (instansi di Palembang/Sumatera Selatan) dan TABEL 3.1 Jadwal Pelaksanaan Penelitian bulanan (Gantt Chart) — kolom "No | Kegiatan | [Nama Bulan] ..." dengan tanda X pada bulan berjalan.\n` +
     `3.2 Populasi dan Sampel: Uraikan dengan SUB-SUB "3.2.1 Populasi" (definisi populasi + besar populasi seluruh pegawai di objek penelitian) dan "3.2.2 Sampel" (definisi sampel + teknik sampling: Sampling Jenuh/sensus bila populasi ≤ 100 orang tanpa rumus, atau rumus Slovin bila > 100 orang dengan tingkat kesalahan e = 5% lengkap dengan rumus dan hasil perhitungannya).\n` +
-    `3.3 Variabel dan Definisi Operasional: Uraikan 4 variabel penelitian dengan URUTAN WAJIB: (1) Variabel Turnover Intention (Y), (2) Variabel Employee Engagement (Z), (3) Variabel Kompensasi Non Finansial (X1), (4) Variabel Perceived Organizational Support (X2) — satu per satu; tiap variabel memuat bagian "Definisi Konseptual" dan "Definisi Operasional"; WAJIB disertai TABEL KISI-KISI INSTRUMEN per variabel dengan TEPAT 4 kolom "No | Dimensi | Indikator | No. Butir Pernyataan". DIMENSI & INDIKATOR WAJIB SAMA dengan yang ditulis di Bab II dan berasal dari sumber DIMENSI & INDIKATOR pada MESIN REFERENSI (2–6 dimensi per variabel; 2–4 indikator per dimensi); jumlah butir = jumlah indikator. DILARANG mengarang dimensi/indikator baru.\n` +
+    `3.3 Variabel dan Definisi Operasional: Uraikan ${1 + (nmZ ? 1 : 0) + petaV.x.length} variabel penelitian dengan URUTAN WAJIB: ${daftarVar33} — satu per satu; tiap variabel memuat bagian "Definisi Konseptual" dan "Definisi Operasional"; WAJIB disertai TABEL KISI-KISI INSTRUMEN per variabel dengan TEPAT 4 kolom "No | Dimensi | Indikator | No. Butir Pernyataan". DIMENSI & INDIKATOR WAJIB SAMA dengan yang ditulis di Bab II dan berasal dari sumber DIMENSI & INDIKATOR pada MESIN REFERENSI (2–6 dimensi per variabel; 2–4 indikator per dimensi); jumlah butir = jumlah indikator. DILARANG mengarang dimensi/indikator baru.\n` +
     `3.4 Instrumen Penelitian: Jelaskan sumber data (Data Primer berupa kuesioner skala Likert 5 poin; Data Sekunder berupa profil instansi dan laporan kinerja), teknik pengumpulan data (kuesioner, observasi, wawancara, dokumentasi), serta skala Likert dengan skoring (Sangat Setuju = 5, Setuju = 4, Kurang Setuju = 3, Tidak Setuju = 2, Sangat Tidak Setuju = 1) beserta TABEL SKORING (Tabel 3.x Skala Likert).\n` +
     `3.5 Teknik Analisis Data: Structural Equation Modeling berbasis Partial Least Squares (PLS-SEM) menggunakan Software SmartPLS. Uraikan 2 tahap pengujian: (1) Evaluasi Measurement Model (Outer Model): Convergent Validity (Outer Loading >= 0.70 & AVE >= 0.50), Discriminant Validity (Cross Loading, Fornell-Larcker, HTMT < 0.90), Construct Reliability (Composite Reliability >= 0.70 & Cronbach Alpha >= 0.70); (2) Evaluasi Structural Model (Inner Model): R-Square (R²), F-Square (f²), Q-Square (Q²), Bootstrapping 5.000 subsamples (t-hitung > 1.96, p < 0.05) untuk uji koefisien jalur H1-H5, serta Specific Indirect Effects untuk pengujian mediasi intervening H6 & H7.\n` +
     `3.6 Pengujian Hipotesis: Jelaskan teknik pengujian hipotesis dengan Bootstrapping (5.000 subsamples) yang menghasilkan nilai Original Sample, T-Statistics, dan P-Values; sajikan TABEL KRITERIA KEPUTUSAN UJI STATISTIK (Tabel 3.x) dengan kolom "No | Uji | Nilai T-Hitung | Nilai P-Values | Keputusan" (T-Hitung > 1.96 dan P-Values < 0.05 → H0 ditolak/H diterima, sebaliknya → H0 diterima/H ditolak).\n`;
@@ -1339,13 +1354,13 @@ export function babPrompt(bab: string, p: any, refs: { doi: string; title: strin
     : `Susun ${((v.bab4 && v.bab4.judul.toUpperCase()) || 'BAB IV')} dengan sub-bagian urut TEPAT: ${subsNum('bab4').join(', ')} — ${catatan4[vk] || 'sajikan hasil per sub-bagian lalu pembahasan dikaitkan teori Bab II.'}\n`);
   const struktur5Tridinanti = `Susun BAB V KESIMPULAN, IMPLIKASI DAN SARAN untuk TESIS MAGISTER MANAJEMEN UNIVERSITAS TRIDINANTI dengan TEPAT 3 sub-bagian berurutan:\n` +
     `5.1 Kesimpulan: TEPAT 7 BUTIR KESIMPULAN BERNOMOR 1 S.D 7 yang menjawab 7 rumusan masalah dan hipotesis penelitian secara padat dan tegas (menyebutkan status diterima/tidaknya hipotesis serta arah pengaruh — TANPA mewajibkan angka koefisien).\n` +
-    `5.2 Implikasi Kebijakan: Uraikan implikasi kebijakan strategis bagi manajemen instansi objek penelitian (bukan implikasi teoritis terpisah). Sajikan TEPAT 4 KEBIJAKAN BERNOMOR, tiap kebijakan diawali JUDUL KEBIJAKAN yang tegas (mis. "Restrukturisasi Sistem Motivasi Kerja", "Transformasi Pendisiplinan Kerja", "Penguatan Employee Engagement", "Optimalisasi Kinerja Berbasis Target"), lalu diikuti 2 butir penjelasan bernomor a., b. berisi langkah operasional dan dampak yang diharapkan.\n` +
+    `5.2 Implikasi Kebijakan: Uraikan implikasi kebijakan strategis bagi manajemen instansi objek penelitian (bukan implikasi teoritis terpisah). Sajikan TEPAT 4 KEBIJAKAN BERNOMOR, tiap kebijakan diawali JUDUL KEBIJAKAN yang tegas (mis. "Restrukturisasi Sistem Motivasi Kerja", "Transformasi Pendisiplinan Kerja", "Penguatan ${nmZ || 'Variabel Mediasi'}", "Optimalisasi ${nmY} Berbasis Target"), lalu diikuti 2 butir penjelasan bernomor a., b. berisi langkah operasional dan dampak yang diharapkan.\n` +
     `5.3 Saran: Uraikan dua judul tebal: "Saran Praktis" (dibagi "Bagi Instansi Objek Penelitian" dan "Bagi Pegawai") dan "Saran Akademis" (bagi peneliti selanjutnya: eksplorasi variabel/model baru, perluasan objek, pendekatan mixed-method).\n`;
   const struktur5 = isTridinanti ? struktur5Tridinanti : (kuant
     ? `Susun BAB V PENUTUP (kesimpulan menjawab rumusan masalah + saran praktis/metodologis). Sub-bagian urut: ${subsNum('bab5').join(', ')}${adaAgenda ? ' — Agenda Penelitian Lanjutan berisi arah penelitian berikutnya berbasis keterbatasan penelitian' : ''}.\n`
     : `Susun ${((v.bab5 && v.bab5.judul.toUpperCase()) || 'BAB V')} dengan sub-bagian urut: ${subsNum('bab5').join(', ')} — Simpulan menjawab rumusan masalah satu per satu; Saran praktis/teknis/akademis${adaAgenda ? '; Agenda Penelitian Lanjutan berisi arah penelitian berikutnya berbasis keterbatasan penelitian' : ''}.\n`);
   const s6 = subsNum('lampiran');
-  const strukturLTridinanti = `Susun LAMPIRAN TESIS MAGISTER MANAJEMEN dengan SATU sub-bagian saja: 6.1 Lembar Kuesioner Penelitian (TABEL markdown persis 7 kolom "NO | PERNYATAAN | SS | S | KS | TS | STS" — SS Sangat Setuju, S Setuju, KS Kurang Setuju, TS Tidak Setuju, STS Sangat Tidak Setuju; sertakan petunjuk pengisian + skoring SS=5, S=4, KS=3, TS=2, STS=1; pernyataan dikelompokkan PER VARIABEL — Kompensasi Non Finansial (X1), Perceived Organizational Support (X2), Employee Engagement (Z), Turnover Intention (Y) — diturunkan dari dimensi & indikator yang SAMA dengan kisi-kisi Bab II/III (sumber DIMENSI & INDIKATOR pada MESIN REFERENSI); jumlah butir = jumlah indikator; kolom SS–STS DIKOSONGKAN sebagai ruang isian responden). DILARANG menambah sub-bagian lain: tanpa hasil SmartPLS/SPSS, tanpa tabulasi jawaban, tanpa laporan Turnitin, dan tanpa data/angka fiktif apa pun.\n`;
+  const strukturLTridinanti = `Susun LAMPIRAN TESIS MAGISTER MANAJEMEN dengan SATU sub-bagian saja: 6.1 Lembar Kuesioner Penelitian (TABEL markdown persis 7 kolom "NO | PERNYATAAN | SS | S | KS | TS | STS" — SS Sangat Setuju, S Setuju, KS Kurang Setuju, TS Tidak Setuju, STS Sangat Tidak Setuju; sertakan petunjuk pengisian + skoring SS=5, S=4, KS=3, TS=2, STS=1; pernyataan dikelompokkan PER VARIABEL — ${daftarVarLamp} — diturunkan dari dimensi & indikator yang SAMA dengan kisi-kisi Bab II/III (sumber DIMENSI & INDIKATOR pada MESIN REFERENSI); jumlah butir = jumlah indikator; kolom SS–STS DIKOSONGKAN sebagai ruang isian responden). DILARANG menambah sub-bagian lain: tanpa hasil SmartPLS/SPSS, tanpa tabulasi jawaban, tanpa laporan Turnitin, dan tanpa data/angka fiktif apa pun.\n`;
   const strukturLKuant = kuant
     ? `Sub-bagian urut TEPAT: ${s6.join(' dan ')} — (a) sub Kisi-Kisi Penelitian memuat TABEL markdown TEPAT 4 kolom "No | Dimensi | Indikator | No. Butir Pernyataan" untuk SETIAP variabel (X1, X2, dan Y); jumlah butir & kode butir WAJIB persis sama dengan kisi-kisi pada sub 3.3 Bab III; (b) sub Pernyataan Kuisioner memuat petunjuk pengisian + skoring (Sangat Setuju = 5, Setuju = 4, Kurang Setuju = 3, Tidak Setuju = 2, Sangat Tidak Setuju = 1) lalu TABEL markdown TEPAT 7 kolom "NO | PERNYATAAN | SS | S | KS | TS | STS" dengan pernyataan bernomor urut per variabel (X1, X2, dan Y) dan kolom SS–STS DIKOSONGKAN sebagai ruang isian responden.\n`
     : '';
@@ -3294,6 +3309,11 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
       }));
     };
 
+    // Peta nama variabel proyek (generik) — mengganti simbol X1/X2/…/Y/Z dengan
+    // nama variabel dari judul proyek, BUKAN nama yang di-hardcode.
+    const peta: PetaVariabel = petaVariabelProyek(pr);
+    const namaSimbol: Record<string, string> = { ...peta.nama };
+
     // Aturan owner: simbol X1/X2/Y/Z hanya boleh tampil di Bab II pada GAMBAR
     // kerangka berpikir dan di Bab III. Di Bab I & seluruh teks Bab II simbol
     // diganti nama variabel; gambar tetap memakai baris markdown mentah.
@@ -3304,17 +3324,18 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
       // lindungi huruf Z pada istilah non-simbol ("Generasi Z", "Gen-Z")
       t = t.replace(/Generasi\s+Z\b/g, 'Generasi\u0001').replace(/Gen-Z/g, 'Gen\u0002');
       // buang notasi dalam kurung: (X1) (X2) (Y) (Z) (M)
-      t = t.replace(/\s*\((?:X1|X2|Y|Z|M)\)/g, '');
+      t = t.replace(/\s*\((?:X\d{1,2}|Y|Z|M)\)/g, '');
       // "X1 = Kompensasi Non Finansial" → cukup namanya (hindari "Nama = Nama")
       // pada daftar cakupan variabel 1.3 dan sejenisnya.
-      t = t.replace(/\b(?:X1|X2|Y|Z|M)\s*=\s*(?=[A-Z])/g, '');
+      t = t.replace(/\b(?:X\d{1,2}|Y|Z|M)\s*=\s*(?=[A-Z])/g, '');
       // ganti simbol lepas dengan nama variabel. Simbol di akhir kalimat
       // ("... terhadap Y.") juga wajib diganti, jadi TANPA pengecualian titik.
-      t = t.replace(/\bX1\b/g, 'Kompensasi Non Finansial')
-        .replace(/\bX2\b/g, 'Perceived Organizational Support')
-        .replace(/\bY\b/g, 'Turnover Intention')
-        .replace(/\bZ\b/g, 'Employee Engagement')
-        .replace(/\bM\b/g, 'Employee Engagement');
+      // Urut kode terpanjang dulu agar X10 tidak dipotong jadi X1 + "0".
+      for (const kode of Object.keys(namaSimbol).sort((a, b) => b.length - a.length)) {
+        t = t.replace(new RegExp(`\\b${kode}\\b`, 'g'), namaSimbol[kode]);
+      }
+      // M sebagai simbol mediator → pakai nama variabel mediasi (Z) proyek.
+      if (peta.z) t = t.replace(/\bM\b/g, peta.z);
       return t.replace(/Generasi\u0001/g, 'Generasi Z').replace(/Gen\u0002/g, 'Gen-Z');
     };
 
@@ -3441,35 +3462,78 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
       }
     };
 
-    // Kerangka berpikir profesional (model mediasi paralel): X1/X2 (kiri) → Z (tengah)
-    // → Y (kanan). Renderer DETERMINISTIK — tidak bergantung pada parsing ASCII art yang
-    // rawan rusak. Panah solid = direct effect (H1–H5); panah putus-putus = mediasi (H6, H7)
-    // mengikuti pemetaan hipotesis naskah: H1=X1→Y, H2=X2→Y, H3=X1→Z, H4=X2→Z, H5=Z→Y.
+    // Kerangka berpikir profesional (model mediasi) — renderer DETERMINISTIK.
+    // Label kotak & kode hipotesis diambil dari PROYEK (peta nama variabel +
+    // pemetaan hipotesis mesin referensi) sehingga generik untuk judul apa pun:
+    // X1/X2 (kiri) → Z (tengah) → Y (kanan). Panah solid = pengaruh langsung,
+    // panah putus-putus = pengaruh mediasi (indirect effect).
     const gambarKerangkaMediasi = async (): Promise<{ buf: Uint8Array; w: number; h: number } | null> => {
       try {
         const { createCanvas } = await import('@napi-rs/canvas');
         await pastikanFontBagan();
-        const W = 780, H = 430, sk = 2;
-        const cv = createCanvas(W * sk, H * sk);
-        const g = cv.getContext('2d');
+        const xs = (peta.x.length ? peta.x : [{ kode: 'X1', nama: 'X1' }, { kode: 'X2', nama: 'X2' }]).slice(0, 4);
+        const adaZ = !!peta.z;
+        const nmZ = peta.z || '';
+        const nmY = peta.y || 'Y';
+        const nX = xs.length;
+
+        const sk = 2;
+        const fNode = 'bold 15px "Times New Roman","Liberation Serif",serif';
+        const fLab = '12px "Times New Roman","Liberation Serif",serif';
+        const probe = createCanvas(8, 8).getContext('2d') as any;
+        const bungkus = (t: string, maks: number): string[] => {
+          probe.font = fNode;
+          if (probe.measureText(t).width <= maks) return [t];
+          const baris: string[] = [];
+          let kini = '';
+          for (const k of String(t).split(' ')) {
+            const uji = kini ? `${kini} ${k}` : k;
+            if (probe.measureText(uji).width <= maks) kini = uji;
+            else { if (kini) baris.push(kini); kini = k; }
+          }
+          if (kini) baris.push(kini);
+          return baris;
+        };
+        const MAKS = 190;
+        const labelX = xs.map((v) => bungkus(v.nama, MAKS).concat(`(${v.kode})`));
+        const labelZ = adaZ ? bungkus(nmZ, MAKS).concat('(Z)') : [];
+        const labelY = bungkus(nmY, MAKS).concat('(Y)');
+        probe.font = fNode;
+        const lebarTeks = [...labelX, labelZ, labelY].flat().map((b) => probe.measureText(b).width);
+        const nodeW = Math.min(270, Math.ceil(Math.max(150, ...lebarTeks)) + 28);
+        const tinggi = (brs: string[]) => brs.length * 20 + 24;
+
+        const pad = 26;
+        const gapX = 118;
+        const gapY = 34;
+        const tinggiX = xs.map((_, i) => tinggi(labelX[i]));
+        const totalX = tinggiX.reduce((a, b) => a + b, 0) + gapY * (xs.length - 1);
+        const tinggiZ = tinggi(labelZ);
+        const tinggiY = tinggi(labelY);
+        const isiH = Math.max(totalX, tinggiZ + 60, tinggiY + 60, 150);
+
+        const kolomZ = pad + nodeW + gapX;
+        const kolomY = adaZ ? kolomZ + nodeW + gapX : pad + nodeW + gapX;
+        const W = kolomY + nodeW + pad;
+        const H = isiH + pad * 2;
+
+        const cv = createCanvas(Math.ceil(W * sk), Math.ceil(H * sk));
+        const g = cv.getContext('2d') as any;
         g.scale(sk, sk);
         g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H);
         g.textAlign = 'center'; g.textBaseline = 'middle';
-        const fNode = 'bold 15px "Times New Roman","Liberation Serif",serif';
-        const fLab = '12px "Times New Roman","Liberation Serif",serif';
 
-        const box = (x: number, y: number, w: number, h: number, baris: string[]) => {
-          g.fillStyle = '#ffffff'; g.fillRect(x, y, w, h);
+        const box = (x: number, y: number, brs: string[]) => {
+          const h = tinggi(brs);
+          g.fillStyle = '#ffffff'; g.fillRect(x, y, nodeW, h);
           g.strokeStyle = '#000000'; g.lineWidth = 1.6;
-          g.strokeRect(x + 0.8, y + 0.8, w - 1.6, h - 1.6);
+          g.strokeRect(x + 0.8, y + 0.8, nodeW - 1.6, h - 1.6);
           g.fillStyle = '#000000'; g.font = fNode;
-          const n = baris.length;
-          const cy = y + h / 2 - ((n - 1) * 20) / 2;
-          baris.forEach((b, k) => g.fillText(b, x + w / 2, cy + k * 20));
+          const cy = y + h / 2 - ((brs.length - 1) * 20) / 2;
+          brs.forEach((b, k) => g.fillText(b, x + nodeW / 2, cy + k * 20));
         };
         const ujung = (x2: number, y2: number, ang: number) => {
-          const p = 8;
-          g.beginPath(); g.moveTo(x2, y2);
+          const p = 8; g.beginPath(); g.moveTo(x2, y2);
           g.lineTo(x2 - p * Math.cos(ang - 0.42), y2 - p * Math.sin(ang - 0.42));
           g.lineTo(x2 - p * Math.cos(ang + 0.42), y2 - p * Math.sin(ang + 0.42));
           g.closePath(); g.fill();
@@ -3478,51 +3542,76 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
           g.strokeStyle = '#000000'; g.fillStyle = '#000000'; g.lineWidth = 1.2;
           g.setLineDash(dashed ? [6, 4] : []);
           g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
-          g.setLineDash([]);
-          ujung(x2, y2, Math.atan2(y2 - y1, x2 - x1));
+          g.setLineDash([]); ujung(x2, y2, Math.atan2(y2 - y1, x2 - x1));
         };
         const kurva = (x1: number, y1: number, cx: number, cy: number, x2: number, y2: number) => {
           g.strokeStyle = '#000000'; g.fillStyle = '#000000'; g.lineWidth = 1.2;
           g.setLineDash([6, 4]);
           g.beginPath(); g.moveTo(x1, y1); g.quadraticCurveTo(cx, cy, x2, y2); g.stroke();
-          g.setLineDash([]);
-          ujung(x2, y2, Math.atan2(y2 - cy, x2 - cx));
+          g.setLineDash([]); ujung(x2, y2, Math.atan2(y2 - cy, x2 - cx));
         };
         const label = (x: number, y: number, t: string) => {
+          if (!t) return;
           g.font = fLab;
           const w = g.measureText(t).width + 6;
           g.fillStyle = '#ffffff'; g.fillRect(x - w / 2, y - 9, w, 16);
           g.fillStyle = '#000000'; g.fillText(t, x, y);
         };
 
-        const X1 = { x: 40, y: 44, w: 210, h: 84 };
-        const X2 = { x: 40, y: 302, w: 210, h: 84 };
-        const Z = { x: 330, y: 176, w: 168, h: 92 };
-        const Y = { x: 560, y: 176, w: 180, h: 92 };
+        const yAwalX = pad + (isiH - totalX) / 2;
+        const yX: number[] = [];
+        { let y = yAwalX; for (let i = 0; i < nX; i++) { yX.push(y); y += tinggiX[i] + gapY; } }
+        const yZ = pad + (isiH - tinggiZ) / 2;
+        const yY = pad + (isiH - tinggiY) / 2;
 
-        box(X1.x, X1.y, X1.w, X1.h, ['Kompensasi', 'Non Finansial', '(X1)']);
-        box(X2.x, X2.y, X2.w, X2.h, ['Perceived', 'Organizational Support', '(X2)']);
-        box(Z.x, Z.y, Z.w, Z.h, ['Employee', 'Engagement', '(Z)']);
-        box(Y.x, Y.y, Y.w, Y.h, ['Turnover', 'Intention', '(Y)']);
+        // Kode hipotesis mengikuti pemetaan mesin referensi (fallback posisional).
+        const norm = (s: string) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        const hips: any[] = Array.isArray(pr.content?.referensiPool?.hipotesis)
+          ? (pr.content!.referensiPool as PoolReferensi).hipotesis : [];
+        const cariH = (dari: string, ke: string, via?: string | null): string => {
+          const d = norm(dari), k = norm(ke), v = via ? norm(via) : '';
+          const h = hips.find((x: any) =>
+            norm(x.dari) === d && norm(x.ke) === k && (via ? norm(x.via) === v : !x.via));
+          return h?.kode || '';
+        };
 
-        // Panah solid = direct effect
-        garis(X1.x + X1.w, X1.y + 24, Z.x - 2, Z.y + 24);          // H3: X1 → Z
-        garis(X1.x + X1.w, X1.y + 8, Y.x + 46, Y.y - 2);           // H1: X1 → Y
-        garis(X2.x + X2.w, X2.y + 60, Z.x - 2, Z.y + 68);          // H4: X2 → Z
-        garis(X2.x + X2.w, X2.y + 76, Y.x + 46, Y.y + Y.h + 2);    // H2: X2 → Y
-        garis(Z.x + Z.w, Z.y + Z.h / 2, Y.x - 2, Y.y + Y.h / 2);   // H5: Z → Y
+        // Gambar kotak dulu (agar panah digambar di atasnya sesuai urutan).
+        xs.forEach((v, i) => box(pad, yX[i], labelX[i]));
+        if (adaZ) box(kolomZ, yZ, labelZ);
+        box(kolomY, yY, labelY);
 
-        // Panah putus-putus = mediasi (indirect effect)
-        kurva(X1.x + 150, X1.y + X1.h, 250, 215, Z.x - 2, Z.y + 64); // H6: X1 ⇢ Z
-        kurva(X2.x + 150, X2.y, 250, 250, Z.x - 2, Z.y + 28);        // H7: X2 ⇢ Z
-
-        label((X1.x + X1.w + Z.x) / 2 + 8, (X1.y + 24 + Z.y + 24) / 2 - 8, 'H3');
-        label((X1.x + X1.w + Y.x + 46) / 2, (X1.y + 8 + Y.y) / 2 - 10, 'H1');
-        label((X2.x + X2.w + Z.x) / 2 + 8, (X2.y + 60 + Z.y + 68) / 2 + 12, 'H4');
-        label((X2.x + X2.w + Y.x + 46) / 2, (X2.y + 76 + Y.y + Y.h) / 2 + 12, 'H2');
-        label((Z.x + Z.w + Y.x) / 2, Z.y + Z.h / 2 - 16, 'H5');
-        label(205, 180, 'H6');
-        label(205, 282, 'H7');
+        xs.forEach((v, i) => {
+          const yc = yX[i] + tinggiX[i] / 2;
+          const atas = yc <= isiH / 2;
+          // Xi → Y langsung (solid). Rute ke tepi atas/bawah kotak Y agar tidak
+          // memotong kotak Z di tengah.
+          const yTarget = nX === 1
+            ? yY + tinggiY * (atas ? 0.2 : 0.8)
+            : yY + tinggiY * (i / (nX - 1)) * 0.7 + tinggiY * 0.15;
+          const yStart = nX === 1 ? yc : (atas ? yX[i] : yX[i] + tinggiX[i]);
+          garis(pad + nodeW, yStart, kolomY - 2, yTarget);
+          const hd = cariH(v.nama, nmY) || `H${i + 1}`;
+          label((pad + nodeW + kolomY) / 2, (yStart + yTarget) / 2 - 10, hd);
+          if (adaZ) {
+            // Xi → Z langsung (solid) — ke sisi kiri Z sesuai posisi X.
+            const yZtarget = yZ + tinggiZ * (atas ? 0.24 : 0.76);
+            garis(pad + nodeW, yc, kolomZ - 2, yZtarget);
+            const hz = cariH(v.nama, nmZ) || `H${nX + 1 + i}`;
+            label((pad + nodeW + kolomZ) / 2, (yc + yZtarget) / 2 + 12, hz);
+            // Mediasi Xi → Y via Z (putus-putus) — lengkung jauh dari Z (indirect effect).
+            const cx = (pad + nodeW + kolomY) / 2;
+            const ctrlY = atas ? pad + 2 : pad + isiH - 2;
+            const yEnd = yY + tinggiY / 2;
+            kurva(pad + nodeW, yc, cx, ctrlY, kolomY - 2, yEnd);
+            const hm = cariH(v.nama, nmY, nmZ) || `H${2 * nX + 2 + i}`;
+            label(cx, atas ? ctrlY + 16 : ctrlY - 16, hm);
+          }
+        });
+        if (adaZ) {
+          garis(kolomZ + nodeW, yZ + tinggiZ / 2, kolomY - 2, yY + tinggiY / 2);
+          const hzy = cariH(nmZ, nmY) || `H${2 * nX + 1}`;
+          label((kolomZ + nodeW + kolomY) / 2, yZ + tinggiZ / 2 - 12, hzy);
+        }
 
         return { buf: cv.toBuffer('image/png'), w: 500, h: Math.round((500 * H) / W) };
       } catch (e) {
@@ -3594,10 +3683,10 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
                 petaLabel[m[2].toUpperCase()] = m[1].trim();
               }
             }
-            const NX1: string[] = [petaLabel.X1 || 'Kompensasi Non Finansial', '(X1)'];
-            const NX2: string[] = [petaLabel.X2 || 'Perceived Organizational Support', '(X2)'];
-            const NY: string[] = [petaLabel.Y || 'Turnover Intention', '(Y)'];
-            const NZ: string[] = [petaLabel.Z || petaLabel.M || 'Employee Engagement', '(Z)'];
+            const NX1: string[] = [petaLabel.X1 || peta.nama.X1 || 'X1', '(X1)'];
+            const NX2: string[] = [petaLabel.X2 || peta.nama.X2 || 'X2', '(X2)'];
+            const NY: string[] = [petaLabel.Y || peta.nama.Y || 'Y', '(Y)'];
+            const NZ: string[] = [petaLabel.Z || petaLabel.M || peta.nama.Z || 'Z', '(Z)'];
 
             const sk = 2, W = 600, H = 360, bw = 160, bh = 72;
             const pos = { X1: { x: 18, y: 26 }, X2: { x: 18, y: 262 }, Z: { x: 220, y: 144 }, Y: { x: 422, y: 144 } };
@@ -3654,14 +3743,20 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
             kotak(pos.X2.x, pos.X2.y, NX2);
             kotak(pos.Z.x, pos.Z.y, NZ);
             kotak(pos.Y.x, pos.Y.y, NY);
-            // jalur langsung (H1–H5) + jalur mediasi (H6–H7, putus-putus)
-            panah(pos.X1.x + bw, pos.X1.y + bh * 0.72, pos.Z.x, pos.Z.y + bh * 0.28, 'H1');
-            panah(pos.X2.x + bw, pos.X2.y + bh * 0.28, pos.Z.x, pos.Z.y + bh * 0.72, 'H2');
-            panah(pos.Z.x + bw, pos.Z.y + bh / 2, pos.Y.x, pos.Y.y + bh / 2, 'H3');
-            panah(pos.X1.x + bw * 0.72, pos.X1.y, pos.Y.x + bw * 0.18, pos.Y.y, 'H4');
-            panah(pos.X2.x + bw * 0.72, pos.X2.y + bh, pos.Y.x + bw * 0.18, pos.Y.y + bh, 'H5');
-            panah(pos.X1.x + bw * 0.45, pos.X1.y + bh, pos.Z.x + bw * 0.25, pos.Z.y + bh, 'H6', true);
-            panah(pos.X2.x + bw * 0.45, pos.X2.y, pos.Z.x + bw * 0.25, pos.Z.y, 'H7', true);
+            // jalur langsung (H1–H5) solid + jalur mediasi (H6–H7) PUTUS-PUTUS.
+            // Pemetaan mengikuti hipotesis standar model mediasi:
+            // H1=X1→Y, H2=X2→Y, H3=X1→Z, H4=X2→Z, H5=Z→Y,
+            // H6=X1→Y melalui Z, H7=X2→Y melalui Z (indirect effect).
+            // H6/H7 digambar dari Xi menuju Y melewati SISI LUAR kotak Z
+            // (H6 di atas, H7 di bawah) agar tidak bertumpuk/menyilang dengan
+            // jalur langsung H1–H5 maupun jalur Xi→Z (H3/H4).
+            panah(pos.X1.x + bw, pos.X1.y + bh * 0.72, pos.Z.x, pos.Z.y + bh * 0.28, 'H3');
+            panah(pos.X2.x + bw, pos.X2.y + bh * 0.28, pos.Z.x, pos.Z.y + bh * 0.72, 'H4');
+            panah(pos.Z.x + bw, pos.Z.y + bh / 2, pos.Y.x, pos.Y.y + bh / 2, 'H5');
+            panah(pos.X1.x + bw * 0.72, pos.X1.y, pos.Y.x + bw * 0.18, pos.Y.y, 'H1');
+            panah(pos.X2.x + bw * 0.72, pos.X2.y + bh, pos.Y.x + bw * 0.18, pos.Y.y + bh, 'H2');
+            panah(pos.X1.x + bw, pos.X1.y + bh * 0.62, pos.Y.x, pos.Y.y + bh * 0.04, 'H6', true);
+            panah(pos.X2.x + bw, pos.X2.y + bh * 0.38, pos.Y.x, pos.Y.y + bh * 0.96, 'H7', true);
             return { buf: cv.toBuffer('image/png'), w: W, h: H };
           }
         }
@@ -4265,11 +4360,19 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
           } else {
             lvl = tanda.endsWith(')') ? 3 : 1;
           }
-          // Butir kerangka berpikir Bab II (2.3) — "1. Kompensasi Non Finansial (X1)
-          // berpengaruh …" s.d. butir 7 (memediasi) — ditebalkan & rata tepi kiri.
+          // Butir kerangka berpikir Bab II (2.3) — "1. <Nama Variabel> (X1)
+          // berpengaruh …" s.d. butir mediasi — ditebalkan & rata tepi kiri.
+          // Nama variabel diambil dari proyek (generik).
           const isiBersih = isi.replace(/\*\*/g, '').trim();
+          const kataVar = Object.values(peta.nama)
+            .filter(Boolean)
+            .map((n) => String(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+          const reVar = kataVar.length ? new RegExp(`^(?:${kataVar.join('|')})`, 'i') : /^$/;
           const butirKerangka = lvl === 0
-            && /^(?:Kompensasi Non Finansial|Perceived Organizational Support|Employee Engagement)\b[^\n]{0,200}(?:berpengaruh|memediasi)/.test(isiBersih);
+            && /\((?:X\d{1,2}|Y|Z|M)\)/.test(isiBersih)
+            && /(?:berpengaruh|memediasi|memengaruhi|mempengaruhi|terhadap)/i.test(isiBersih)
+            || (lvl === 0 && reVar.test(isiBersih)
+              && /(?:berpengaruh|memediasi|memengaruhi|mempengaruhi)/i.test(isiBersih));
           pushNum(isi, lvl, nomor,
             (butirKerangka || LABEL_TEBAL.test(isiBersih)) ? { bold: true } : {});
           i++; continue;
@@ -4280,7 +4383,7 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
           C.push(new Paragraph({
             alignment: AlignmentType.CENTER,
             spacing: { line: 480 },
-            children: [new TextRun({ text: line.replace(/\*\*/g, ''), font: TNR, size: 24 })],
+            children: runsTeks(line), // istilah Inggris (mis. "error") tetap dimiringkan
           }));
           i++; prevList = false; continue;
         }
@@ -4640,14 +4743,17 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
         }
       }
       if (!items.Y.length && !items.Z.length && !items.X1.length && !items.X2.length) return '';
+      // Label & kode butir dari proyek (generik): "Turnover Intention" → "TI",
+      // "Kompensasi Non Finansial" → "KNF", dst. Lampiran tanpa simbol variabel.
       const meta: Record<'Y' | 'Z' | 'X1' | 'X2', { label: string; pre: string }> = {
-        // Lampiran bukan Bab III → tanpa simbol variabel (aturan owner).
-        Y: { label: 'Turnover Intention', pre: 'TI' },
-        Z: { label: 'Employee Engagement', pre: 'EE' },
-        X1: { label: 'Kompensasi Non Finansial', pre: 'KNF' },
-        X2: { label: 'Perceived Organizational Support', pre: 'POS' },
+        Y: { label: peta.nama.Y || 'Y', pre: awalanKode(peta.nama.Y || '', 'Y') },
+        Z: { label: peta.z || 'Z', pre: awalanKode(peta.z || '', 'Z') },
+        X1: { label: peta.nama.X1 || 'X1', pre: awalanKode(peta.nama.X1 || '', 'X1') },
+        X2: { label: peta.nama.X2 || 'X2', pre: awalanKode(peta.nama.X2 || '', 'X2') },
       };
-      const objek = (String(pr.initial_data || '').match(/PT\.?\s+[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)*/) || ['PT. Trimata Benua'])[0];
+      const objek = (String(pr.initial_data || '').match(/PT\.?\s+[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)*/) || [])[0]
+        || (peta.model?.objek ? titleCaseNama(peta.model.objek) : '')
+        || 'instansi penelitian';
       const b = '...............................................................';
       let out = '6.1 Kuesioner\n\n';
       out += 'IDENTITAS RESPONDEN\n';
