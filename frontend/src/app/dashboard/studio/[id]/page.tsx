@@ -301,6 +301,12 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
   // jalan dan bisa di-re-attach saat Studio dibuka kembali.
   const [job, setJob] = useState<any>(null);
   const [modeAntrean, setModeAntrean] = useState(false);
+  // Studio "ikut Word" (pendekatan A): tab Draf (render lama) vs Hasil Word
+  // (HTML hasil konversi DOCX unduhan yang sama via mammoth di server).
+  const [tampilWord, setTampilWord] = useState(false);
+  const [wordHtml, setWordHtml] = useState('');
+  const [wordLoading, setWordLoading] = useState(false);
+  const [wordErr, setWordErr] = useState('');
   const pollRef = useRef<number | null>(null);
   // Salinan id tugas terbaru untuk dipakai di dalam listener lintas-tab.
   const jobRef = useRef<any>(null);
@@ -1545,6 +1551,27 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
     } catch (e: any) { setErr(e.message); }
   }
 
+  /* ---------------- Pratinjau "Hasil Word" (pendekatan A) ----------------
+     Mengambil DOCX final yang sama dengan unduhan, lalu server mengonversinya
+     ke HTML (mammoth). Studio menampilkan naskah yang benar-benar akan diunduh,
+     termasuk gambar, caption, tabel, dan Daftar Pustaka hasil mesin ekspor. */
+  async function muatWordPreview(paksa = false) {
+    if (wordLoading) return;
+    if (!paksa && wordHtml) { setTampilWord(true); return; }
+    setWordLoading(true); setWordErr('');
+    try {
+      const { supabase } = await import('@/lib/supabase');
+      const { data } = await supabase.auth.getSession();
+      const t = data.session?.access_token || '';
+      const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+      const res = await fetch(`${API}/api/projects/${id}/export-docx?format=html`, { headers: t ? { Authorization: `Bearer ${t}` } : {} });
+      if (!res.ok) throw new Error('Gagal memuat pratinjau Word');
+      const j = await res.json();
+      setWordHtml(String(j.html || ''));
+      setTampilWord(true);
+    } catch (e: any) { setWordErr(e.message); } finally { setWordLoading(false); }
+  }
+
   /* ---------------- PPT dipindah ke halaman /dashboard/generate-ppt ---------------- */
 
   const text = active === 'pustaka' ? '' : (proyek?.content?.[active] || '');
@@ -2174,7 +2201,46 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
         {/* Naskah: SATU dokumen penuh (paritas referensi) — semua bab yang sudah ada,
             Lampiran, dan Daftar Pustaka dirender menerus dalam satu "kertas". */}
         {adaIsi && (
+          <div className="mx-auto mb-3 flex max-w-3xl flex-wrap items-center gap-2">
+            <span className="mr-auto text-xs text-text-muted">Tampilan naskah:</span>
+            <button onClick={() => setTampilWord(false)} className={`${btnChip} ${!tampilWord ? 'border-brand-primary bg-brand-primary text-white hover:bg-brand-primary' : ''}`} title="Render draf studio (bisa diklik untuk menyunting)">
+              Draf
+            </button>
+            <button onClick={() => muatWordPreview()} disabled={wordLoading} className={`${btnChip} ${tampilWord ? 'border-brand-primary bg-brand-primary text-white hover:bg-brand-primary' : ''}`} title="Naskah final persis seperti berkas Word yang diunduh">
+              {wordLoading ? 'Menyiapkan…' : 'Hasil Word'}
+            </button>
+            {tampilWord && (
+              <button onClick={() => muatWordPreview(true)} disabled={wordLoading} className={btnChip} title="Ambil ulang setelah naskah berubah">
+                Muat ulang
+              </button>
+            )}
+          </div>
+        )}
+        {wordErr && <p className="mx-auto mb-2 max-w-3xl text-xs text-accent-red">{wordErr}</p>}
+        {adaIsi && (
           <div id="dapus" className="mx-auto max-w-3xl rounded-md border border-border-subtle bg-white p-4 text-sm text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.05),0_2px_8px_rgba(15,23,42,0.06)] sm:p-8 lg:p-14 dark:bg-bg-surface dark:text-text-primary" style={{ fontFamily: "'Times New Roman', Georgia, serif" }}>
+            {tampilWord && (
+              <>
+                <style>{`
+                  .naskah-word { font-family: 'Times New Roman', Georgia, serif; font-size: 15px; line-height: 1.6; color: inherit; }
+                  .naskah-word h1 { font-size: 1.25rem; font-weight: 700; text-align: center; margin: 1.6rem 0 0.8rem; }
+                  .naskah-word h2 { font-size: 1.05rem; font-weight: 700; margin: 1.2rem 0 0.5rem; }
+                  .naskah-word h3, .naskah-word h4 { font-size: 1rem; font-weight: 700; margin: 1rem 0 0.4rem; }
+                  .naskah-word p { margin: 0 0 0.75rem; text-align: justify; }
+                  .naskah-word table { border-collapse: collapse; width: 100%; margin: 0.75rem 0; font-size: 13px; }
+                  .naskah-word td, .naskah-word th { border: 1px solid #cbd5e1; padding: 4px 6px; vertical-align: top; }
+                  .naskah-word img { max-width: 100%; height: auto; display: block; margin: 0.75rem auto; }
+                  .naskah-word ul, .naskah-word ol { margin: 0 0 0.75rem 1.25rem; }
+                  .naskah-word a { color: #1d4ed8; text-decoration: underline; }
+                `}</style>
+                <div className="naskah-word" dangerouslySetInnerHTML={{ __html: wordHtml }} />
+                <p className="mt-4 border-t border-border-subtle pt-3 font-sans text-[11px] text-text-muted">
+                  Pratinjau ini dihasilkan dari berkas Word yang sama dengan tombol Unduh Word. Nomor halaman serta Daftar Isi/Tabel/Gambar otomatis dimutakhirkan Word saat berkas dibuka (Update Field).
+                </p>
+              </>
+            )}
+            {!tampilWord && (
+              <>
             {/* Banner penyelesaian (paritas referensi) — muncul saat kelima bab lengkap. */}
             {nBabSelesai >= 5 && (
               <div className="mb-6 rounded-lg border border-brand-primary/40 bg-brand-primary/5 p-4 text-center font-sans sm:p-6">
@@ -2269,6 +2335,8 @@ export default function StudioWorkspace({ params }: { params: Promise<{ id: stri
                 <button onClick={() => setShowUpload(true)} className="rounded-lg border border-dashed border-brand-primary/50 bg-brand-primary/5 px-4 py-2 text-xs font-semibold text-brand-primary hover:bg-brand-primary/10">+ Unggah Artikel Sendiri</button>
               </div>
             </section>
+              </>
+            )}
           </div>
         )}
 

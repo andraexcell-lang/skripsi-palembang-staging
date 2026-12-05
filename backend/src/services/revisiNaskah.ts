@@ -47,6 +47,16 @@ function buangGlitchArab(t: string): string {
   return t.replace(/[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]+/g, '');
 }
 
+/**
+ * Sinkronkan sufiks tahun kutipan dengan Daftar Pustaka. Mesin menulis Daftar
+ * Pustaka tanpa sufiks ("Pereira (2023)"), sedangkan naskah kerap memakai
+ * "Pereira (2023a)"/"(2023b)". Runtuhkan sufiks huruf pada tahun sehingga
+ * kutipan dan Daftar Pustaka selalu sinkron (Pereira (2023a) → Pereira (2023)).
+ */
+export function sapuSufiksTahun(t: string): string {
+  return String(t ?? '').replace(/\b((?:19|20)\d{2})[a-e](?=\b)/gi, '$1');
+}
+
 /** Pokok 4: buang frasa yang dilarang tampil di naskah. */
 export function sapuFrasaTerlarang(t: string): string {
   let s = String(t ?? '');
@@ -275,9 +285,12 @@ function indikatorTanpaSaya(bab2: string): string {
 }
 
 /** Owner: sub-bab Hipotesis hanya memuat baris H1–H7 (persis seperti contoh),
- *  TANPA kalimat pengantar, "Sintesis teoritis", maupun "Bukti empiris". */
+ *  TANPA kalimat pengantar, "Sintesis teoritis", maupun "Bukti empiris".
+ *  Blok yang TIDAK berisi baris "H1:"…"H7:" (mis. AI menulis pasangan
+ *  "H01/Ha1" atau rumusan bernomor) dibiarkan UTUH — jangan dikosongkan. */
 function buangSintesisHipotesis(bab2: string): string {
-  const lines = String(bab2 ?? '').split('\n');
+  const asli = String(bab2 ?? '');
+  const lines = asli.split('\n');
   let dalam = false;
   let mulaiH = false;
   for (let i = 0; i < lines.length; i++) {
@@ -298,6 +311,9 @@ function buangSintesisHipotesis(bab2: string): string {
     // Buang kalimat pengantar sebelum H pertama agar isi = baris H saja.
     if (!mulaiH && t) lines[i] = '';
   }
+  // Tidak ada baris H1–H7 → blok ini bukan format yang ditargetkan: biarkan utuh
+  // (sebelumnya seluruh isi hipotesis terhapus karena tak ada baris "^Hn:").
+  if (!mulaiH) return asli;
   return lines.join('\n');
 }
 
@@ -525,25 +541,34 @@ export function nomoriBab3(t: string): string {
   const lines = String(t ?? '').split('\n');
   let seksi = '';
   let nVar = 0;
+  let noVar = ''; // nomor variabel aktif (mis. "3.3.1") — dipakai label a/b/c
   const ganti = (l: string, nomor: string) => {
     const m = l.match(/^(\s*)(.*)$/);
     return `${m ? m[1] : ''}${nomor} ${m ? m[2] : l}`;
   };
   const out = lines.map((l) => {
     const s = l.trim();
-    if (/^3\.3\s/.test(s)) { seksi = '3.3'; nVar = 0; return l; }
+    if (/^3\.3\s/.test(s)) { seksi = '3.3'; nVar = 0; noVar = ''; return l; }
     if (/^3\.4\s/.test(s)) { seksi = '3.4'; return l; }
     if (/^3\.5\s/.test(s)) { seksi = '3.5'; return l; }
     if (/^3\.6\s/.test(s)) { seksi = '3.6'; return l; }
-    if (/^\d+\.\d/.test(s)) return l; // sudah bernomor — jangan gandakan
+    // Heading variabel boleh sudah bernomor ("3.3.1 Variabel … (Y)") atau polos
+    // ("Variabel … (Y)") — keduanya dihitung agar label a/b/c tetap menempel.
+    const mv = s.match(/^(?:(\d+(?:\.\d+)+)\.?\s+)?Variabel\s+.+\((?:X1|X2|Y|Z)\)\s*$/);
+    if (/^\d+\.\d/.test(s) && !mv) return l; // sudah bernomor — jangan gandakan
     if (seksi === '3.3') {
-      if (/^Variabel\s+.+\((?:X1|X2|Y|Z)\)\s*$/.test(s)) { nVar++; return ganti(l, `3.3.${nVar}`); }
-      if (/^Definisi Konseptual\s*$/.test(s) && nVar) return ganti(l, `3.3.${nVar}.1`);
-      if (/^Definisi Operasional\s*$/.test(s) && nVar) return ganti(l, `3.3.${nVar}.2`);
+      if (mv) {
+        nVar++;
+        if (mv[1]) { noVar = mv[1]; return l; } // sudah bernomor
+        noVar = `3.3.${nVar}`;
+        return ganti(l, noVar);
+      }
+      if (/^Definisi Konseptual\s*$/.test(s) && noVar) return ganti(l, `${noVar}.1`);
+      if (/^Definisi Operasional\s*$/.test(s) && noVar) return ganti(l, `${noVar}.2`);
       // Heading "c) Kisi-Kisi Instrumen" tepat sebelum tabel kisi-kisi variabel.
       // Judul Tabel tetap di baris berikutnya (jadi caption tabel), bukan heading.
-      if (/^Judul\s+Tabel\s*:\s*Kisi-Kisi\s+Instrumen/i.test(s) && nVar) {
-        return `3.3.${nVar}.3 Kisi-Kisi Instrumen\n${l}`;
+      if (/^Judul\s+Tabel\s*:\s*Kisi-Kisi\s+Instrumen/i.test(s) && noVar) {
+        return `${noVar}.3 Kisi-Kisi Instrumen\n${l}`;
       }
     }
     if (seksi === '3.4') {
@@ -645,6 +670,42 @@ function rapikanSumberBab3(t: string): string {
   return lines.join('\n');
 }
 
+/**
+ * Sisipkan blok gambar kerangka berpikir deterministik bila AI tidak menuliskan
+ * bagan. Baris "Judul Gambar: … Kerangka Berpikir …" + bagan (X1/X2/(Z)/Y)
+ * diubah oleh jalur EKSPOR menjadi SATU gambar (gambarKerangkaMediasi) beserta
+ * caption "Gambar n.n Kerangka Berpikir" — sehingga Daftar Gambar terisi untuk
+ * SEMUA proyek, tanpa bergantung pada kepatuhan model menulis ASCII art.
+ */
+function sisipGambarKerangka(bab2: string): string {
+  const lines = String(bab2 ?? '').split('\n');
+  const iKer = lines.findIndex((l) =>
+    /^\s*#{0,6}\s*\d+(?:\.\d+)*\.?\s+Kerangka\s+Berpikir\b/i.test(l)
+    || /^\s*#{0,6}\s*Kerangka\s+Berpikir\s*$/i.test(l));
+  if (iKer < 0) return bab2;
+  // Batas sub-bab berikutnya (2.4 … / BAB …) atau akhir bab. WAJIB multi-level
+  // (memuat titik, mis. "2.4") supaya butir bernomor "1. Pengaruh …" di dalam
+  // seksi kerangka TIDAK dianggap batas — gambar disisipkan setelah butir 1–7.
+  let akhir = lines.length;
+  for (let i = iKer + 1; i < lines.length; i++) {
+    if (/^\s*#{0,6}\s*\d+\.\d+(?:\.\d+)*\.?\s+[A-Z]/.test(lines[i])
+      || /^\s*#{0,6}\s*BAB\s+[IVX]/i.test(lines[i].trim())) { akhir = i; break; }
+  }
+  // Bila sudah ada blok gambar (AI menulis bagan / re-ekspor), jangan gandakan.
+  if (lines.slice(iKer, akhir).some((l) => /^\s*Judul\s+Gambar\s*:/i.test(l))) return bab2;
+  const blok = [
+    '',
+    'Judul Gambar: Kerangka Berpikir',
+    '(X1) → (Z)',
+    '(X2) → (Z)',
+    '(Z) → (Y)',
+    '(X1) → (Y)',
+    '(X2) → (Y)',
+    '',
+  ];
+  return [...lines.slice(0, akhir), ...blok, ...lines.slice(akhir)].join('\n');
+}
+
 /** Terapkan seluruh revisi untuk satu bab. */
 export function terapkanRevisiNaskah(bab: string, p: any, t: string): string {
   let s = String(t ?? '');
@@ -665,6 +726,7 @@ export function terapkanRevisiNaskah(bab: string, p: any, t: string): string {
     s = indikatorTanpaSaya(s);
     s = buangNarasiSetelahTabelPenelitian(s);
     s = buangSintesisHipotesis(s);
+    s = sisipGambarKerangka(s);
   }
   if (bab === 'bab3' || bab === 'lampiran') s = gantiHeaderKisiKisi(s);
   // Hierarki penomoran Bab III (C/D/E) sebelum sitasi & paragraf disusun ulang.
@@ -673,6 +735,8 @@ export function terapkanRevisiNaskah(bab: string, p: any, t: string): string {
   // Bodynote APA 7 (& / et al.) dijalankan SETELAH transformasi konten agar
   // sitasi kanonik yang baru disisipkan ikut ternormalkan.
   s = bodynoteInggris(s, himpunanNamaKeluarga(p));
+  // Sufiks tahun (2023a/2023b) diruntuhkan agar sinkron dengan Daftar Pustaka.
+  s = sapuSufiksTahun(s);
   s = rapikanParagraf(s);
   // Pokok 5 (1.3 → 2 paragraf) dijalankan TERAKHIR supaya kedua paragraf tidak
   // ikut dipecah oleh rapikanParagraf.

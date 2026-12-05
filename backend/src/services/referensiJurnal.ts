@@ -337,6 +337,49 @@ export function parseModelJudul(judulAsli: string): ModelPenelitian | null {
     .replace(/^(pengaruh|analisis|kajian|studi|peran|implementasi|evaluasi|determinan|faktor-faktor yang mempengaruhi)\s+/i, '')
     .trim();
 
+  // Pola "X sebagai variabel intervening/mediasi/moderasi pada pengaruh A dan
+  // B terhadap Y" — sama seperti pola memediasi, mediator mendahului variabel
+  // bebas sehingga tanpa cabang ini Z hilang dari model.
+  const mSebagai = s.match(
+    /^(.+?)\s+sebagai\s+(?:variabel\s+)?(?:intervening|mediasi|moderasi|perantara)\s+(?:pada|dalam|atas)?\s*(?:pengaruh|pengaruhnya|efek|dampak)?\s*(.+?)\s+terhadap\s+(.+)$/i,
+  );
+  if (mSebagai) {
+    const mediator = bersihkanFrasa(mSebagai[1]);
+    const iv = pisahIV(mSebagai[2]);
+    const dv = potongObjek(mSebagai[3]);
+    if (iv.length && dv.inti && mediator.length >= 3) {
+      return {
+        x: iv.map((nama, i) => ({ kode: `X${i + 1}`, nama })),
+        y: dv.inti,
+        m: mediator,
+        objek: dv.objek,
+        judul,
+      };
+    }
+  }
+
+  // Pola mediasi/moderasi dengan tata bahasa "X (dalam) memediasi/memoderasi
+  // pengaruh A dan B terhadap Y" — mediator ditulis SEBELUM kata kerja, bukan
+  // setelah "melalui"/"dimediasi oleh". Tanpa cabang ini, "MOTIVASI KERJA"
+  // ikut masuk variabel bebas dan model kehilangan variabel mediasi (Z).
+  const mMed2 = s.match(
+    /^(.+?)\s+(?:dalam\s+)?(?:memediasi|memoderasi|mengintervensi)\s+(?:pengaruh|pengaruhnya|efek|dampak)?\s*(.+?)\s+terhadap\s+(.+)$/i,
+  );
+  if (mMed2) {
+    const mediator = bersihkanFrasa(mMed2[1]);
+    const iv = pisahIV(mMed2[2]);
+    const dv = potongObjek(mMed2[3]);
+    if (iv.length && dv.inti && mediator.length >= 3) {
+      return {
+        x: iv.map((nama, i) => ({ kode: `X${i + 1}`, nama })),
+        y: dv.inti,
+        m: mediator,
+        objek: dv.objek,
+        judul,
+      };
+    }
+  }
+
   // Pola utama: "... terhadap ... [melalui ...]"
   const mTerhadap = s.match(/^(.+?)\s+terhadap\s+(.+)$/i);
   if (!mTerhadap) {

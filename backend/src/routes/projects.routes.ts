@@ -857,12 +857,13 @@ export async function susunDaftarPustaka(p: any, force = false): Promise<{ entri
       const fam = namaKeluarga(r.authors);
       const th = String(r.year || '');
       if (fam.length < 3 || !th) return false;
-      return new RegExp(fam.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[^\\n]{0,140}?' + th, 'i').test(teksBab);
+      return new RegExp('\\b' + fam.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b[^\\n]{0,140}?' + th, 'i').test(teksBab);
     };
-    // Entri mesin journal-first WAJIB masuk Daftar Pustaka meski tidak terdeteksi
-    // di teks (buku teori sering dirujuk tanpa nama keluarga persis).
-    const wajibPool = (r: EntriPustaka) => r.sumber === 'unggahan' || r.sumber === 'jurnal-pool' || r.sumber === 'buku-pool' || r.sumber === 'buku-cadangan';
-    const sit = pilih.filter((r) => wajibPool(r) || disitasi(r));
+    // Sinkron 100% dua arah: HANYA entri yang benar-benar disitasi di naskah yang
+    // masuk Daftar Pustaka. Entri pool yang tak pernah dirujuk dibuang agar tak ada
+    // "TAK DIKUTIP"; sitasi yang belum punya entri ditambal resolver Crossref di
+    // bawah. (Buku teori tetap dipertahankan bila namanya muncul di teks.)
+    const sit = pilih.filter((r) => disitasi(r));
     if (sit.length >= 8) pilih = sit;
   }
 
@@ -920,8 +921,11 @@ export async function susunDaftarPustaka(p: any, force = false): Promise<{ entri
       } as EntriPustaka;
     }
     if (v.transient) return { ...r, terverifikasi: false } as EntriPustaka; // error sementara → tahan
+    // DOI 404 (metadata kanonik tak ditemukan) → JANGAN dibuang: entri tetap
+    // dipertahankan agar setiap kutipan punya padanan di Daftar Pustaka (sinkron
+    // 100%). Ditandai tak terverifikasi untuk verifikasi manual penulis.
     takTerverifikasi.push(`${namaKeluarga(r.authors)} (${r.year}) ${String(r.title || '').slice(0, 80)}`);
-    return null; // DOI 404 (memang tak ada) → entri dibuang dari Daftar Pustaka
+    return { ...r, terverifikasi: false } as EntriPustaka;
   });
   let entri = (hasil.filter(Boolean) as EntriPustaka[])
     .sort((a, b) => `${namaKeluarga(a.authors)} ${a.year}`.localeCompare(`${namaKeluarga(b.authors)} ${b.year}`));
@@ -4003,11 +4007,27 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
           : nomor != null ? nomor >= (hitungLevel[0] || 0) + 1 : prevList);
         if (!lanjut) bukaBlokDaftar();
         hitungLevel[lvl] = (hitungLevel[lvl] || 0) + 1;
+        let children: any[];
+        if (opsi && opsi.boldJudul) {
+          // Hanya JUDUL butir yang tebal — isi penjelasnya tetap normal. Judul =
+          // sampai titik pertama yang mengikuti notasi variabel "(…)"; bila tak
+          // ada, jatuh ke titik/koma pertama.
+          const dasar = { ...opsi }; delete dasar.boldJudul;
+          const s0 = String(teks);
+          const mJudul = s0.match(/^([\s\S]{0,240}?\)\s*\.)(\s+[\s\S]+)$/)
+            || s0.match(/^([\s\S]{0,240}?[.!?])(\s+[\s\S]+)$/);
+          children = mJudul
+            ? [...runsTeks(mJudul[1], { ...dasar, bold: true }),
+              ...runsTeks(' ' + mJudul[2].replace(/^\s+/, ''), { ...dasar, bold: false })]
+            : runsTeks(s0, { ...dasar, bold: true });
+        } else {
+          children = runsTeks(teks, opsi);
+        }
         C.push(new Paragraph({
           numbering: { reference: `daftar-num-${blokTerbuka}`, level: lvl },
           alignment: AlignmentType.JUSTIFIED,
           spacing: { line: 480 },
-          children: runsTeks(teks, opsi),
+          children,
         }));
         prevList = true;
       };
@@ -4051,7 +4071,11 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
         if (isTridinanti && judulObjek && /kerangka\s+berpikir/i.test(judulObjek)) {
           const bagan = (t: string) => {
             if (!t) return true;
+            // Baris PROSA (mis. butir "1. Pengaruh Kompensasi (X1) … (Z). …")
+            // tidak boleh dianggap bagian bagan walau memuat notasi "(Z)".
+            if (t.length > 90) return false;
             if (/(↓|↑|→|←|⇒|➜|⟶|-->|->)/.test(t)) return true;
+            if (/^[^\p{L}]*$/u.test(t)) return true;
             if (/\((?:X1|X2|Y|Z|M)\)/i.test(t)) return true;
             if (/^[\s|\\/\-–—_=]+$/.test(t)) return true;
             if (/^(?:\|\s*)?\(?[+\-−]?\)?\s*H[1-7]\b/.test(t)) return true;
@@ -4346,7 +4370,7 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
         // Sub-subbab berhuruf a./b./c. pada Bab II Tridinanti (Pengertian, Faktor,
         // Dimensi, Definisi Konseptual/Operasional) → Heading 4, bukan butir daftar.
         if (isTridinanti) {
-          const mlab = dt.match(/^([a-d])[.)]\s+((?:Pengertian|Faktor[- ]Faktor|Dimensi dan Indikator|Definisi (?:Konseptual|Operasional))\b[^\n]*)$/i);
+          const mlab = dt.match(/^([a-d])[.)]\s+((?:Pengertian|Faktor[- ]Faktor|Dimensi dan Indikator|Kisi-?Kisi (?:Instrumen|Penelitian)|Definisi (?:Konseptual|Operasional))\b[^\n]*)$/i);
           if (mlab && dt.length < 140) {
             H(4, `${mlab[1].toLowerCase()})  ${mlab[2]}`);
             i++; prevList = false; continue;
@@ -4398,7 +4422,8 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
             || (lvl === 0 && reVar.test(isiBersih)
               && /(?:berpengaruh|memediasi|memengaruhi|mempengaruhi)/i.test(isiBersih));
           pushNum(isi, lvl, nomor,
-            (butirKerangka || LABEL_TEBAL.test(isiBersih)) ? { bold: true } : {});
+            butirKerangka ? { boldJudul: true }
+              : (LABEL_TEBAL.test(isiBersih) ? { bold: true } : {}));
           i++; continue;
         }
 
@@ -4982,6 +5007,26 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
       ],
     });
     const buf = await Packer.toBuffer(doc);
+    // Pratinjau studio "Hasil Word" (pendekatan A): DOCX yang SAMA dengan unduhan
+    // dikonversi ke HTML via mammoth, sehingga studio menampilkan naskah final —
+    // bukan render draf yang berbeda dari berkas Word.
+    if (String(req.query.format || '').toLowerCase() === 'html') {
+      const mammoth: any = await import('mammoth');
+      const hasilHtml = await mammoth.convertToHtml({ buffer: Buffer.from(buf) });
+      // Mammoth mengabaikan field `w:fldSimple` (SEQ/TOC) sehingga nomor caption
+      // hilang. Untuk PRATINJAU saja, nomor dihitung ulang secara deterministik
+      // (SEQ berjalan per bab) — DOCX unduhan tetap memakai field hidup Word.
+      const nomorCaption = (html: string): string => String(html).split(/(?=<h1)/).map((bagian) => {
+        let nT = 0, nG = 0, nL = 0;
+        return bagian
+          .replace(/(Tabel|Gambar) (\d+)\.<br \/>/g, (_m: string, lab: string, no: string) => {
+            const n = lab === 'Tabel' ? ++nT : ++nG;
+            return `${lab} ${no}.${n}<br />`;
+          })
+          .replace(/<strong>Lampiran\s{1,} /g, () => `<strong>Lampiran ${++nL} `);
+      }).join('');
+      return res.json({ html: nomorCaption(String(hasilHtml.value || '')) });
+    }
     const slug = judul.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'naskah';
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     res.setHeader('Content-Disposition', `attachment; filename="proposal-${pr.jenis || 'skripsi'}-${slug}.docx"`);

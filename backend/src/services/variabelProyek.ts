@@ -58,12 +58,18 @@ export function titleCaseNama(s: string): string {
 /** Ambil model penelitian proyek (referensiPool.model → parseModelJudul(judul)). */
 export function modelProyek(p: any): ModelPenelitian | null {
   const m = p?.content?.referensiPool?.model;
-  if (m && Array.isArray(m.x) && m.x.length && m.y) return m as ModelPenelitian;
+  let jd: ModelPenelitian | null = null;
   try {
-    const jd = String(p?.judul || '');
-    if (jd) return parseModelJudul(jd);
+    const judul = String(p?.judul || '');
+    if (judul) jd = parseModelJudul(judul);
   } catch { /* abaikan */ }
-  return null;
+  if (m && Array.isArray(m.x) && m.x.length && m.y) {
+    // Model tersimpan tanpa variabel mediasi padahal judul menyiratkan mediasi
+    // ("… memediasi/memoderasi …") → pakai hasil parse judul yang lengkap.
+    if (!m.m && jd?.m) return jd;
+    return m as ModelPenelitian;
+  }
+  return jd;
 }
 
 /** Peta nama variabel tampil untuk sebuah proyek. */
