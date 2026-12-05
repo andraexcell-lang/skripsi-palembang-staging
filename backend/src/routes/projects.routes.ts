@@ -1250,10 +1250,10 @@ export function babPrompt(bab: string, p: any, refs: { doi: string; title: strin
     return nota1[s.key] ? `${n} (${nota1[s.key]})` : n;
   }).join(', ')}.\n`;
   const struktur1Tridinanti = `Susun BAB I PENDAHULUAN untuk TESIS MAGISTER MANAJEMEN UNIVERSITAS TRIDINANTI dengan TEPAT 6 sub-bagian berurutan:\n` +
-    `1.1 Latar Belakang Masalah: Alur umum ke khusus. WAJIB memakai MESIN REFERENSI JURNAL: TEPAT 8 kutipan BUKU + 4 kutipan JURNAL, disajikan satu per satu; buku dari daftar referensi jurnal (boleh 2018–2021 bila tercantum di daftar), jurnal 2022–2026. Jelaskan urgensi variabel dependen (Y), variabel mediasi (Z), dan variabel bebas (X1, X2); fenomena tiap variabel WAJIB diturunkan dari DIMENSI & INDIKATOR sumber variabel tersebut (bukan karangan), dan profil objek penelitian di Palembang/Sumsel. SATU TABEL FENOMENA berjudul "Data Tingkat Turnover Karyawan PT. Trimata Benua Tahun 2024-2026" dengan TEPAT 6 kolom: Tahun | Jumlah Karyawan Awal | Karyawan Masuk | Karyawan Keluar (Resign) | Jumlah Karyawan Akhir | Persentase Turnover (%). Isi baris data: 2024 = 80 | 6 | 8 | 78 | 10,13%; 2025 = 78 | 8 | 10 | 76 | 12,99%; 2026* = 76 | 9 | 11 | 74 | 14,67%. Wajib ada baris Sumber di bawah tabel ("Sumber: Data HRD PT. Trimata Benua, 2026") + 1 paragraf pembahasan tren turnover yang meningkat, lalu research gap yang disusun dari SELURUH jurnal pada daftar mesin referensi. DILARANG KERAS menyitasi buku metodologi penelitian (Sugiyono dkk.) dan DILARANG memakai jurnal di luar daftar mesin referensi.\n` +
+    `1.1 Latar Belakang Masalah: Alur umum ke khusus. WAJIB memakai MESIN REFERENSI JURNAL: TEPAT 8 kutipan BUKU + 4 kutipan JURNAL, disajikan satu per satu; buku dari daftar referensi jurnal (boleh 2018–2021 bila tercantum di daftar), jurnal 2022–2026. Jelaskan urgensi variabel dependen (Y), variabel mediasi (Z), dan variabel bebas (X1, X2); fenomena tiap variabel WAJIB diturunkan dari DIMENSI & INDIKATOR sumber variabel tersebut (bukan karangan), dan profil objek penelitian di Palembang/Sumsel. SATU TABEL FENOMENA (markdown) di latar belakang; tulis PERSIS satu baris "Judul Tabel: Data Fenomena ${nmY} <Objek pada JUDUL> Tahun ${tahun - 2}-${tahun}" TEPAT di atas tabel (JANGAN menulis "Tabel 1.1" di depan judul — nomor caption diisi otomatis), berisi 4-6 kolom yang relevan dengan fenomena variabel dependen (${nmY}) dan diturunkan dari dimensi & indikator variabel tersebut; Wajib ada baris Sumber di bawah tabel ("Sumber: Data <Objek pada JUDUL>, ${tahun}.") + 1 paragraf pembahasan tren, lalu research gap yang disusun dari SELURUH jurnal pada daftar mesin referensi. DILARANG KERAS menyitasi buku metodologi penelitian (Sugiyono dkk.) dan DILARANG memakai jurnal di luar daftar mesin referensi.\n` +
     `1.2 Identifikasi Masalah: LANGSUNG 1 kalimat pembuka singkat: "Berdasarkan latar belakang di atas, masalah dalam penelitian ini dapat diidentifikasi sebagai berikut:" lalu 5-7 butir masalah riil di objek penelitian bernomor 1., 2., dst. TANPA narasi bertele-tele dan DILARANG MENGGUNAKAN SITASI/KUTIPAN.\n` +
-    `1.3 Pembatasan Masalah: LANGSUNG butir bernomor 1., 2., 3. batasan ruang lingkup variabel (X1, X2, M, Y), batasan subjek/objek instansi, dan batasan periode penelitian. DILARANG MENGGUNAKAN SITASI/KUTIPAN.\n` +
-    `1.4 Perumusan Masalah: LANGSUNG 1 kalimat pembuka singkat: "Berdasarkan latar belakang, identifikasi, dan batasan masalah di atas, maka perumusan masalah dalam penelitian ini adalah sebagai berikut:" lalu TEPAT 7 PERTANYAAN PENELITIAN MEDIASI SIMETRIS (1: X1->Y, 2: X2->Y, 3: X1->M, 4: X2->M, 5: M->Y, 6: X1->M->Y, 7: X2->M->Y). DILARANG MENGGUNAKAN SITASI/KUTIPAN.\n` +
+    `1.3 Pembatasan Masalah: LANGSUNG butir bernomor 1., 2., 3. batasan ruang lingkup variabel (X1, X2, Z, Y), batasan subjek/objek instansi, dan batasan periode penelitian. DILARANG MENGGUNAKAN SITASI/KUTIPAN.\n` +
+    `1.4 Perumusan Masalah: LANGSUNG 1 kalimat pembuka singkat: "Berdasarkan latar belakang, identifikasi, dan batasan masalah di atas, maka perumusan masalah dalam penelitian ini adalah sebagai berikut:" lalu TEPAT 7 PERTANYAAN PENELITIAN MEDIASI SIMETRIS (1: X1->Y, 2: X2->Y, 3: X1->Z, 4: X2->Z, 5: Z->Y, 6: X1->Z->Y, 7: X2->Z->Y). DILARANG MENGGUNAKAN SITASI/KUTIPAN.\n` +
     `1.5 Tujuan Penelitian: LANGSUNG 1 kalimat pembuka singkat: "Sesuai dengan perumusan masalah di atas, maka tujuan penelitian ini adalah sebagai berikut:" lalu TEPAT 7 BUTIR TUJUAN PENELITIAN SIMETRIS yang selaras satu per satu dengan rumusan masalah (1 s.d 7). DILARANG MENGGUNAKAN SITASI/KUTIPAN.\n` +
     `1.6 Kegunaan Penelitian: Terbagi menjadi "1.6.1 Kegunaan Teoritis" dan "1.6.2 Kegunaan Praktis" (bagi instansi objek, pegawai, dan almamater Program Pascasarjana Magister Manajemen). DILARANG MENGGUNAKAN SITASI/KUTIPAN.\n`;
 
@@ -4030,6 +4030,19 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
           // OPSI B (diputuskan owner): paragraf "Judul Tabel: …" TIDAK dicetak —
           // baris ini hanya jadi sumber teks caption "Tabel n.n <judul>".
           i++; prevList = false; continue;
+        }
+        // AI kadang menulis judul tabel sebagai baris "Tabel n.n <judul>" tepat di
+        // atas tabel markdown (bukan format "Judul Tabel: …"). Konsumsi baris ini dan
+        // jadikan caption agar tidak tercetak dua kali dan tidak jatuh ke fallback
+        // "Tabel 1.1 <judul sub-bab>" (mis. "Latar Belakang Masalah").
+        const mt = dt.match(/^Tabel\s+\d+\.\d+\s*[:.]?\s+(.{2,400})$/i);
+        if (mt) {
+          let jt = i + 1;
+          while (jt < lines.length && !(lines[jt] || '').trim()) jt++;
+          if (jt + 1 < lines.length && lines[jt].includes('|') && barisPemisah(lines[jt + 1])) {
+            judulObjek = mt[1].trim();
+            i++; prevList = false; continue;
+          }
         }
         // Kerangka berpikir: blok ASCII art (X1/X2/Z/Y) di bawah "Judul Gambar: … Kerangka
         // Berpikir …" → satu GAMBAR profesional deterministik (gambarKerangkaMediasi).

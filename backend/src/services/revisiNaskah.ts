@@ -621,6 +621,9 @@ export function terapkanRevisiNaskah(bab: string, p: any, t: string): string {
   // Peta nama variabel proyek untuk taksiran panjang paragraf (generik).
   setNamaVariabelProyek(petaVariabelProyek(p).nama);
   s = buangGlitchArab(s);
+  // Perbaiki salah tulis label "Sumber:" yang ikut tersimpan di konten
+  // (mis. "Sugar: Sugiyono (2023)" → "Sumber: Sugiyono (2023)").
+  s = s.replace(/^(\s*)Sugar(\s*:)/gim, '$1Sumber$2');
   s = sapuFrasaTerlarang(s);
   if (bab === 'bab2') {
     s = rapikanTabelPenelitianBab2(s);
