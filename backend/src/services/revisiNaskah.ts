@@ -68,13 +68,54 @@ export function sapuFrasaTerlarang(t: string): string {
  * Dipakai agar nama keluarga dua kata ("Mega Desiana") tidak dipangkas jadi
  * "Desiana", sementara nama depan ("Jorge Flores") tetap jadi "Flores".
  */
+/** Apakah token berupa inisial ("L.", "L.P", "H. N.") — bukan nama kata penuh. */
+function apakahInisial(w: string): boolean {
+  return /^(?:[\p{Lu}]\.)*[\p{Lu}]\.?$/u.test(String(w || '').trim());
+}
+
+/**
+ * Pisah satu penulis menjadi nama keluarga + nama depan. Menangani format
+ * yang muncul dari metadata jurnal/buku yang berbeda:
+ *  - "Family, Given"               → { fam: Family, given: Given }
+ *  - "Sinambela L.P"               → { fam: Sinambela, given: L.P }   (Family + Initials)
+ *  - "F. (Ferdy) Leuhery"          → { fam: Leuhery, given: F. }      (Initials + (Full) Family)
+ *  - "H. N. (Hairum) Purba"        → { fam: Purba, given: H. N. }
+ *  - "Jorge Flores"                → { fam: Flores, given: Jorge }    (Given Family)
+ */
+function pisahNamaPenulis(author: string): { fam: string; given: string } {
+  let a = String(author || '').trim().replace(/\s+/g, ' ');
+  a = a.replace(/^[,;&\s]+/, '').replace(/[,;&\s]+$/, '').trim();
+  if (!a) return { fam: '', given: '' };
+  // Nama lengkap dalam tanda kurung dibuang (mis. "(Ferdy)").
+  const inti = a.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!inti) return { fam: a, given: '' };
+  if (inti.includes(',')) {
+    const i = inti.indexOf(',');
+    return { fam: inti.slice(0, i).trim(), given: inti.slice(i + 1).trim() };
+  }
+  const kata = inti.split(/\s+/).filter(Boolean);
+  if (kata.length <= 1) return { fam: kata[0] || inti, given: '' };
+  const rest = kata.slice(1);
+  // "Family Initials" tanpa koma → keluarga = token pertama.
+  if (!apakahInisial(kata[0]) && rest.every(apakahInisial)) {
+    return { fam: kata[0], given: rest.join(' ') };
+  }
+  // Umumnya "… Family" → keluarga = kata terakhir.
+  return { fam: kata[kata.length - 1], given: kata.slice(0, -1).join(' ') };
+}
+
+/** Nama keluarga penulis tunggal (dipakai bodynote, himpunan nama & dedup). */
+export function keluargaDariPenulis(author: string): string {
+  return pisahNamaPenulis(author).fam;
+}
+
 function himpunanNamaKeluarga(p: any): Set<string> {
   const set = new Set<string>();
   const tambah = (authors: string) => {
     for (const seg of String(authors || '').split(';')) {
       const s = seg.trim().replace(/\s+/g, ' ');
       if (!s) continue;
-      const fam = s.includes(',') ? s.split(',')[0].trim() : s.split(/\s+/).slice(-1)[0];
+      const fam = keluargaDariPenulis(s);
       if (fam && fam.length >= 2) set.add(fam.toLowerCase());
     }
   };
@@ -104,23 +145,23 @@ export function bodynoteInggris(t: string, families?: Set<string>): string {
   let s = String(t ?? '');
   const famSet = families instanceof Set ? families : new Set<string>();
   const kenal = (x: string) => famSet.has(String(x).toLowerCase().replace(/\s+/g, ' ').trim());
-  // Token nama: kata berkapital (boleh berhyphen / inisial "O.").
+  // Token nama: kata berkapital (boleh berhyphen / inisial "O.") atau
+  // nama lengkap dalam tanda kurung "(Ferdy)".
   const TOK = `[\\p{Lu}](?:\\.[\\p{Lu}]?|[\\p{L}'’\\-])*`;
+  const PAR = `\\([^)\\n]{1,40}\\)`;
+  const ATOM = `(?:${PAR}|${TOK})`;
   // Pemisah antarnama TIDAK memuat baris baru agar tak melintasi baris tabel.
   const SEP = `(?:[ \\t]*[,;][ \\t]*(?:(?:dan|serta|and|dkk|&)[ \\t]+)?|[ \\t]+(?:dan|serta|and)[ \\t]+|[ \\t]*&[ \\t]*|[ \\t]+)`;
-  const RUN = `${TOK}(?:${SEP}${TOK}){0,16}`;
+  const RUN = `${ATOM}(?:${SEP}${ATOM}){0,16}`;
   // Kata pengantar sitasi yang bukan bagian nama.
   const LEAD = `(?:Menurut|Berdasarkan|Sejalan|Selaras|Seperti|Adapun|Sedangkan|Namun|Sementara|Penelitian|Hasil|Studi|Kajian|Temuan|Data|Uji|Analisis|Teori|Sumber|Tabel|Gambar|Para|Buku|Contoh|Misalnya)`;
-  // Nama keluarga dari satu penulis: "Family, Given" → Family; "Given Family" → Family.
+  // Nama keluarga dari satu penulis (format "Family, Given", "Family Initials",
+  // "Initials (Full) Family", atau "Given Family").
   const surname = (author: string): string => {
-    const a = String(author || '').trim().replace(/^[,;\s&.]+|[,;\s.]+$/g, '').trim();
+    const a = String(author || '').trim().replace(/\s+/g, ' ');
     if (!a) return '';
-    if (a.includes(',')) return a.split(',')[0].replace(/[.\s]+$/, '').trim();
     if (kenal(a)) return a;
-    const kata = a.split(/\s+/).filter(Boolean);
-    const last = kata[kata.length - 1] || '';
-    if (kata.length > 1 && kenal(last)) return last;
-    return kata.length > 1 ? last : a;
+    return keluargaDariPenulis(a);
   };
   // Normalisasi daftar penulis → APA 7 (1, 2 pakai "&", 3+ jadi "et al.").
   const rapikan = (list: string): string => {
@@ -187,17 +228,7 @@ export function initialsApa(authors: string): string {
   return bagian.map((seg) => {
     const s = seg.trim().replace(/^[,;&\s]+|[,;&\s]+$/g, '').trim();
     if (!s) return '';
-    let fam: string;
-    let given: string;
-    if (s.includes(',')) {
-      const i = s.indexOf(',');
-      fam = s.slice(0, i).trim();
-      given = s.slice(i + 1).trim();
-    } else {
-      const kata = s.split(' ');
-      fam = kata.length > 1 ? kata[kata.length - 1] : kata[0];
-      given = kata.length > 1 ? kata.slice(0, -1).join(' ') : '';
-    }
+    const { fam, given } = pisahNamaPenulis(s);
     return inisialSatu(fam, given);
   }).filter(Boolean).join('; ');
 }

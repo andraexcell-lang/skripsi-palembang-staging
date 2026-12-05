@@ -10,7 +10,7 @@ import { arahanPrompt, arahanSubUntukBab, KATEGORI_PROMPT } from '../services/pr
 import { siapkanPoolReferensi, blokReferensiPrompt, entriPustakaPool, ringkasPool, PoolReferensi } from '../services/referensiJurnal';
 import { dimensiDariBab2, sinkronDimensiKonten, sinkronKisiKisiBab3, pernyataanKuesioner } from '../services/sinkronDimensi';
 import { sinkronTabelPenelitian } from '../services/tabelPenelitian';
-import { terapkanRevisiNaskah, initialsApa } from '../services/revisiNaskah';
+import { terapkanRevisiNaskah, initialsApa, keluargaDariPenulis } from '../services/revisiNaskah';
 import { petaVariabelProyek, titleCaseNama, awalanKode, type PetaVariabel } from '../services/variabelProyek';
 import { segmentItalic } from '../services/istilahInggris';
 import { analisisSPSS, parseTabelPenuh } from '../services/olahdata.service';
@@ -698,9 +698,10 @@ function sigPustaka(p: any): string {
     JSON.stringify(p?.identitas?.refs || []).length, isi].join('|');
 }
 
-// Nama keluarga penulis pertama ("Family, Given; ..." → "Family")
+// Nama keluarga penulis pertama, sadar-format ("Family, Given" / "Family Initials"
+// / "Initials (Full) Family" / "Given Family"; "A; B" → keluarga penulis pertama).
 export const namaKeluarga = (authors: string): string =>
-  String(authors || '').split(/[;,]/)[0].trim();
+  keluargaDariPenulis(String(authors || '').split(';')[0] || '');
 
 // Verifikasi satu DOI ke Crossref. Tri-state: ok (metadata kanonik), notfound
 // (404 — DOI memang tidak ada → entri dibuang), atau transient (error jaringan/429
