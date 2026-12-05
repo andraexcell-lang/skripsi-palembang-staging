@@ -4420,7 +4420,13 @@ router.get('/:id/export-docx', requireAuthOrKey, async (req: AuthRequest, res) =
             && /\((?:X\d{1,2}|Y|Z|M)\)/.test(isiBersih)
             && /(?:berpengaruh|memediasi|memengaruhi|mempengaruhi|terhadap)/i.test(isiBersih)
             || (lvl === 0 && reVar.test(isiBersih)
-              && /(?:berpengaruh|memediasi|memengaruhi|mempengaruhi)/i.test(isiBersih));
+              && /(?:berpengaruh|memediasi|memengaruhi|mempengaruhi)/i.test(isiBersih))
+            // Varian prosa tanpa notasi variabel: "Pengaruh X terhadap Y. <isi>"
+            // / "Peran mediasi M pada … terhadap Y. <isi>" (judul butir → tebal).
+            || (lvl === 0
+              && /^(?:pengaruh|peran|hubungan|dampak|efek|kontribusi)\b/i.test(isiBersih)
+              && /(?:terhadap|memediasi|memoderasi)/i.test(isiBersih)
+              && isiBersih.length > 40);
           pushNum(isi, lvl, nomor,
             butirKerangka ? { boldJudul: true }
               : (LABEL_TEBAL.test(isiBersih) ? { bold: true } : {}));

@@ -380,6 +380,28 @@ export function parseModelJudul(judulAsli: string): ModelPenelitian | null {
     }
   }
 
+  // Pola "A dan B terhadap M serta/dan dampaknya pada Y" (mis. "… TERHADAP
+  // DISIPLIN KERJA SERTA DAMPAKNYA PADA KINERJA PEGAWAI …"). M adalah variabel
+  // mediasi/intervening dan Y variabel terikat akhir. Ruas tengah dibuat
+  // non-greedy supaya "terhadap" pertama tetap memisahkan IV → M.
+  const mDampak = s.match(
+    /^(.+?)\s+terhadap\s+(.+?)\s+(?:(?:serta|dan)\s+)?(?:yang\s+)?(?:berdampak|berpengaruh|dampak|pengaruh|efek|implikasi)(?:nya)?\s+(?:pada|terhadap)\s+(.+)$/i,
+  );
+  if (mDampak) {
+    const mediator = bersihkanFrasa(mDampak[2]);
+    const iv = pisahIV(mDampak[1]);
+    const dv = potongObjek(mDampak[3]);
+    if (iv.length && dv.inti && mediator.length >= 3) {
+      return {
+        x: iv.map((nama, i) => ({ kode: `X${i + 1}`, nama })),
+        y: dv.inti,
+        m: mediator,
+        objek: dv.objek,
+        judul,
+      };
+    }
+  }
+
   // Pola utama: "... terhadap ... [melalui ...]"
   const mTerhadap = s.match(/^(.+?)\s+terhadap\s+(.+)$/i);
   if (!mTerhadap) {

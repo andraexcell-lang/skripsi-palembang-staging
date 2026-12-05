@@ -179,6 +179,13 @@ export function bodynoteInggris(t: string, families?: Set<string>): string {
     let lead = '';
     const ml = body.match(new RegExp(`^((?:${LEAD})[ \\t]+)*`, 'u'));
     if (ml && ml[1]) { lead = ml[1]; body = body.slice(ml[1].length); }
+    // Label sumber kisi-kisi "… berdasarkan Dimensi dan Indikator <penulis>"
+    // BUKAN bagian nama penulis → buang sebelum normalisasi APA agar tidak
+    // menghasilkan "Dimensi et al.". Tetap generik untuk tabel kisi-kisi.
+    body = body
+      .replace(/^(?:dimensi|indikator)\s+(?:dan|serta|&|and)\s+(?:dimensi|indikator)\s+/i, '')
+      .replace(/^(?:dimensi|indikator)\s+/i, '')
+      .trim();
     let nama: string[];
     if (body.includes(';')) {
       nama = body.split(';').map(surname).filter(Boolean);
