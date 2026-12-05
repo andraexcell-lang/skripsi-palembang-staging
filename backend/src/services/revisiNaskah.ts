@@ -624,6 +624,9 @@ export function terapkanRevisiNaskah(bab: string, p: any, t: string): string {
   // Perbaiki salah tulis label "Sumber:" yang ikut tersimpan di konten
   // (mis. "Sugar: Sugiyono (2023)" → "Sumber: Sugiyono (2023)").
   s = s.replace(/^(\s*)Sugar(\s*:)/gim, '$1Sumber$2');
+  // Paragraf penutup definisi variabel Bab II → wording owner (poin 7).
+  s = s.replace(/Berdasarkan berbagai pendapat tersebut, dapat disimpulkan bahwa/gi,
+    'Berdasarkan beberapa definisi di atas, dapat disimpulkan bahwa');
   s = sapuFrasaTerlarang(s);
   if (bab === 'bab2') {
     s = rapikanTabelPenelitianBab2(s);
